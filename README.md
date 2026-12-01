@@ -4,7 +4,7 @@
 
 连接自建或组织提供的 VPN，访问受保护的内网资源。管理常用服务器、同时连接多个网络，并通过连接信息和日志查看地址、DNS、路由与认证状态。
 
-[下载 Windows / Linux](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.0-preview.1) · [下载 Android](https://github.com/def-Richard/GeekOCTunnel/releases/latest) · [反馈问题](https://github.com/def-Richard/GeekOCTunnel/issues) · [隐私说明](PRIVACY.md)
+[下载 Windows / Linux](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.0-preview.2) · [下载 Android](https://github.com/def-Richard/GeekOCTunnel/releases/latest) · [反馈问题](https://github.com/def-Richard/GeekOCTunnel/issues) · [隐私说明](PRIVACY.md)
 
 > 本项目是客户端，不提供 VPN 服务器、账号或订阅服务，也不是 Cisco 官方产品。Android 使用 debug 签名；桌面端是未签名的预览版。
 
