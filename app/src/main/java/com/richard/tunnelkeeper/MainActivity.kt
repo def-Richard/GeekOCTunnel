@@ -139,6 +139,7 @@ private fun GeekOCTunnelApp(repository: ProfileRepository, credentials: SecureCr
     }
     var editingProfile by remember { mutableStateOf<ConnectionProfile?>(null) }
     var showEditor by remember { mutableStateOf(false) }
+    var showAppRouting by rememberSaveable { mutableStateOf(false) }
     var showProfileMenu by remember { mutableStateOf(false) }
     var pendingProfileIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var showParallelSelector by remember { mutableStateOf(false) }
@@ -239,12 +240,14 @@ private fun GeekOCTunnelApp(repository: ProfileRepository, credentials: SecureCr
             }
     }
 
+    if (showAppRouting) AppRoutingDialog { showAppRouting = false }
     Surface(modifier = Modifier.fillMaxSize(), color = GeekBackground) {
         Scaffold(
             containerColor = GeekBackground,
             topBar = {
                 GeekTopBar(
                     addEnabled = true,
+                    onAppRouting = { showAppRouting = true },
                     onAddProfile = {
                         editingProfile = null
                         showEditor = true
@@ -442,7 +445,7 @@ private fun GeekOCTunnelApp(repository: ProfileRepository, credentials: SecureCr
 }
 
 @Composable
-private fun GeekTopBar(addEnabled: Boolean, onAddProfile: () -> Unit) {
+private fun GeekTopBar(addEnabled: Boolean, onAppRouting: () -> Unit, onAddProfile: () -> Unit) {
     Surface(color = GeekBackground) {
         Row(
             modifier = Modifier
@@ -467,6 +470,7 @@ private fun GeekTopBar(addEnabled: Boolean, onAddProfile: () -> Unit) {
                 style = MaterialTheme.typography.titleLarge,
             )
             Spacer(Modifier.weight(1f))
+            TextButton(onClick = onAppRouting) { Text("应用分流") }
             IconButton(enabled = addEnabled, onClick = onAddProfile) {
                 Icon(
                     painter = painterResource(R.drawable.ic_add),

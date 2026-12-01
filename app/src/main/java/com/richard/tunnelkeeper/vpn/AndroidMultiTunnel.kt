@@ -110,6 +110,7 @@ internal class AndroidMultiTunnel(
         value.routes.forEach { builder.addRoute(it.address, it.prefixLength) }
         value.dnsServers.forEach(builder::addDnsServer)
         if (value.allowIpv6Bypass) builder.allowFamily(OsConstants.AF_INET6)
+        AppRouting.load(service).applyTo(builder)
         return checkNotNull(builder.establish()) { "Android 未能建立共享 VPN 接口" }
     }
 

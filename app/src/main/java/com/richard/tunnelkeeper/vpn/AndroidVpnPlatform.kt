@@ -23,6 +23,7 @@ class AndroidVpnPlatform(private val service: VpnService) : VpnPlatform {
             builder.allowFamily(OsConstants.AF_INET6)
         }
 
+        AppRouting.load(service).applyTo(builder)
         return builder.establish()?.let(::ParcelTunnelFileDescriptor)
     }
 
