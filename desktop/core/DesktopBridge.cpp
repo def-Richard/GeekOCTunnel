@@ -1,3 +1,10 @@
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#elif defined(__linux__)
+#include <net/if.h>
+#endif
 #include "DesktopBridge.h"
 #include "ProfileStore.h"
 #include <QCryptographicHash>
@@ -8,6 +15,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <stdexcept>
+#include <algorithm>
 
 namespace geekoc {
 static void require(bool condition, const char *code) {
@@ -43,6 +51,22 @@ QByteArray handleDesktopRequest(const QString &directory, const QByteArray &byte
             require(request.value("revision").toString() == revision(profiles), "config_conflict");
             require(request.value("document").isObject(), "invalid_profiles");
             const auto next = decodeProfiles(QJsonDocument(request.value("document").toObject()).toJson(QJsonDocument::Compact));
+#if defined(_WIN32) || defined(__linux__)
+            for (const auto &candidate : next) {
+                const auto alias=systemAdapterName(candidate);
+                const auto sameAlias=[&](const Profile &p) {
+                    return systemAdapterName(p).compare(alias,Qt::CaseInsensitive)==0;
+                };
+                if (std::any_of(profiles.begin(),profiles.end(),[&](const Profile &p){return candidate.id==p.id && sameAlias(p);})) continue;
+                require(std::count_if(next.begin(),next.end(),sameAlias)==1,"adapter_name_conflict");
+#ifdef _WIN32
+                NET_LUID luid{};
+                require(ConvertInterfaceAliasToLuid(alias.toStdWString().c_str(),&luid)!=NO_ERROR,"adapter_name_conflict");
+#else
+                require(if_nametoindex(alias.toUtf8().constData())==0,"adapter_name_conflict");
+#endif
+            }
+#endif
             saveProfiles(path, next);
             profiles = next;
         } else if (operation == "connect") {

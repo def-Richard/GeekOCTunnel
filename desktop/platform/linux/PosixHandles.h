@@ -1,5 +1,6 @@
 #pragma once
 #include "core/NetworkProtocol.h"
+#include <net/if.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -12,6 +13,10 @@
 #include <utility>
 
 namespace geekoc::vpn {
+struct LinuxPlan {
+    Plan network;
+    char interfaceName[IFNAMSIZ]{};
+};
 struct PlatformError : std::runtime_error {
     int code;
     explicit PlatformError(const char *message, int value = errno) : std::runtime_error(message), code(value) {}

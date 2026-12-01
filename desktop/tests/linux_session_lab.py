@@ -73,7 +73,7 @@ def state():
     dns=subprocess.check_output(['resolvectl','dns'],text=True)
     return routes,dns
 def adapters():
-    return [p.name for p in pathlib.Path('/sys/class/net').iterdir() if p.name.startswith('goc')]
+    return [p.name for p in pathlib.Path('/sys/class/net').iterdir() if (p/'tun_flags').exists()]
 time.sleep(1)
 baseline=state()
 results=[]

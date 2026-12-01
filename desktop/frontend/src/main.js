@@ -41,7 +41,7 @@ document.querySelector('#app').innerHTML = `
     </section>
     <section class="network-panel" aria-labelledby="network-title">
       <div class="detail-heading"><h2 id="network-title">连接信息</h2><span id="network-state" class="muted">尚未获取</span></div>
-      <dl class="network-grid"><dt>隧道 IPv4</dt><dd id="tunnel-address">—</dd><dt>VPN 网关 IP</dt><dd id="tunnel-gateway">—</dd><dt>传输方式</dt><dd id="tunnel-transport">—</dd><dt>MTU</dt><dd id="tunnel-mtu">—</dd><dt>下发 DNS</dt><dd id="tunnel-dns">连接后显示是否下发 DNS。</dd></dl>
+      <dl class="network-grid"><dt>隧道 IPv4</dt><dd id="tunnel-address">—</dd><dt>VPN 网关 IP</dt><dd id="tunnel-gateway">—</dd><dt>传输方式</dt><dd id="tunnel-transport">—</dd><dt>MTU</dt><dd id="tunnel-mtu">—</dd><dt>网卡名称</dt><dd id="adapter-name">—</dd><dt data-windows>网络类别</dt><dd data-windows id="adapter-category">—</dd><dt>下发 DNS</dt><dd id="tunnel-dns">连接后显示是否下发 DNS。</dd></dl>
       <details class="route-details" open><summary>隧道路由 <span id="route-count">0</span></summary><div id="tunnel-routes" class="route-list">连接后显示路由网段。</div></details>
     </section>
     <section class="log-panel" aria-labelledby="log-title">
@@ -64,6 +64,8 @@ document.querySelector('#app').innerHTML = `
   <label for="profile-name">名称</label><input id="profile-name" name="name" maxlength="128" placeholder="例如：工作网络" required autocomplete="off">
   <label for="profile-server">服务器地址</label><input id="profile-server" name="server" maxlength="2048" placeholder="https://vpn.example.com:443" required spellcheck="false" autocomplete="off">
   <label class="check-label"><input id="profile-udp" type="checkbox">允许 UDP / DTLS</label><p class="muted">需要服务器和网络支持。无法建立 DTLS 时自动使用 TCP。</p>
+  <div><label for="profile-adapter">网卡名称</label><input id="profile-adapter" maxlength="48" autocomplete="off"><p class="muted" id="adapter-help"></p></div>
+  <div data-windows><label for="profile-category">Windows 网络类别</label><select id="profile-category"><option value="">跟随系统</option><option value="public">公共网络</option><option value="private">专用网络</option></select></div>
   <div id="form-error" class="field-error" role="alert" hidden></div>
   <div class="dialog-actions"><button type="button" id="cancel-edit">取消</button><button type="submit" id="save" class="primary">保存服务器</button></div>
 </form></dialog>
@@ -96,6 +98,21 @@ const $ = (id) => document.getElementById(id);
 let profiles = [], revision = '', selectedId = '', editingId = null, busy = false, ready = false;
 let globalError = null;
 const native = isTauri();
+const windows = navigator.userAgent.includes('Windows');
+for (const element of document.querySelectorAll('[data-windows]')) element.hidden = !windows;
+const defaultAlias = name => ('GeekOC-' + name.trim().replace(/[^A-Za-z0-9\u3400-\u9fff _-]/g,'-')).slice(0,48).trimEnd();
+function previewAdapter() {
+  const fallback=defaultAlias($('profile-name').value || '服务器名称');
+  $('profile-adapter').placeholder=fallback;
+  let name=$('profile-adapter').value.trim() || fallback;
+  if (!windows) {
+    name=name.replaceAll(' ','-');
+    const encoder=new TextEncoder();
+    while (encoder.encode(name).length>15) name=name.slice(0,-1);
+  }
+  $('adapter-help').textContent=windows ? `网卡名称：${name}。连接期间运行 ncpa.cpl 可查看。` :
+    `Linux 接口名：${name}。最多 15 字节，空格转为短横线。`;
+}
 const selected = () => profiles.find(p => p.id === selectedId);
 const messages = {
   invalid_server: '请输入有效的 HTTPS 域名或 IP，可带端口；不能包含账号、路径或查询参数。',
@@ -143,7 +160,13 @@ const messages = {
   unsupported_network_plan: '服务器下发了暂不支持的网络配置（例如 IPv6 或排除路由）。',
   network_setup_failed: '临时网卡或路由、DNS 配置失败，正在清理本次连接。',
   connection_lost: 'VPN 连接已中断，请重新连接。',
-  network_cleanup_unconfirmed: '未能确认临时网络配置已清理，请检查系统中的 GeekOC 网卡后再连接。',
+  network_cleanup_unconfirmed: windows ? '断开后的网络清理待确认。点刷新可重新检查本次网卡。' : '未能确认临时网络配置已清理。',
+  adapter_still_present: 'Windows 仍能找到本次网卡，请稍后点刷新再检查。',
+  cleanup_identity_missing: '未取得本次网卡标识，无法确认清理。请在 Windows 网络连接中检查网卡。',
+  cleanup_check_failed: '读取 Windows 网卡列表失败，请再次刷新。',
+  invalid_adapter_name: '网卡名限 1–48 个字符，可用中文、英文字母、数字、空格、短横线和下划线。',
+  adapter_name_conflict: '网卡名已被占用，请在编辑服务器中更换网卡名称。',
+  invalid_network_category: '请选择有效的 Windows 网络类别。',
   session_stop_timeout: '断开超时，已停止会话进程；请检查系统中的 GeekOC 网卡是否已移除。',
   session_busy: '已有连接正在运行或清理，请稍候。',
   session_not_running: '连接已结束。',
@@ -195,7 +218,9 @@ function render() {
   $('add').disabled = busy || !ready;
   $('edit').disabled = busy || !ready || !!current.id;
   $('import').disabled = busy || !ready || active;
-  $('reload').disabled = busy || active;
+  $('reload').disabled = busy || (!!current.id && current.state==='failed');
+  $('reload').title = windows && current.state==='failed' ? '重新检查本次网卡' : '重新加载配置';
+  $('reload').setAttribute('aria-label',$('reload').title);
   $('edit').innerHTML = profile ? '<i data-lucide="pencil"></i><span>编辑配置</span>' : '<i data-lucide="plus"></i><span>添加服务器</span>';
   $('storage-status').textContent = !native ? '网页预览 · 不读写本机配置' : !ready ? '配置尚未载入' : busy ? '正在处理…' : '配置已保存在本机';
   paintIcons();
@@ -239,11 +264,16 @@ function edit(profile) {
   $('profile-name').value = profile?.name || '';
   $('profile-server').value = profile ? `https://${profile.server}` : '';
   $('profile-udp').checked = profile ? !!profile.enableUdp : true;
+  $('profile-adapter').value = profile?.adapterName || '';
+  previewAdapter();
+  $('profile-category').value = profile?.networkCategory || '';
   $('form-error').hidden = true;
   $('editor').showModal();
   $('profile-name').focus();
 }
 $('add').onclick = () => edit();
+$('profile-name').oninput = previewAdapter;
+$('profile-adapter').oninput = previewAdapter;
 $('edit').onclick = () => edit(selected());
 $('cancel-edit').onclick = () => $('editor').close();
 $('editor').addEventListener('cancel', event => { if (busy) event.preventDefault(); });
@@ -253,8 +283,15 @@ $('profile-form').onsubmit = async event => {
   busy = true; $('save').disabled = true; $('cancel-edit').disabled = true; render();
   const id = editingId || crypto.randomUUID();
   const profile = { id, name: $('profile-name').value.trim(), server: $('profile-server').value.trim(), ignoreCertificateErrors: false, enableUdp:$('profile-udp').checked };
+  const previous = profiles.find(p=>p.id===editingId);
+  const alias = $('profile-adapter').value.trim();
+  const category = windows ? $('profile-category').value : previous?.networkCategory;
+  if(alias) profile.adapterName=alias;
+  if(category) profile.networkCategory=category;
   const next = editingId ? profiles.map(p => p.id === editingId ? profile : p) : [...profiles, profile];
-  try { await replace({ schemaVersion: 1, profiles: next }); selectedId = id; $('editor').close(); }
+  try {
+    await replace({ schemaVersion: 1, profiles: next }); selectedId = id; $('editor').close();
+  }
   catch (error) { $('form-error').hidden = false; $('form-error').textContent = explain(error); }
   finally { busy = false; $('save').disabled = false; $('cancel-edit').disabled = false; render(); }
 };
@@ -291,7 +328,17 @@ $('export').onclick = async () => {
   document.body.append(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 };
-$('reload').onclick = load;
+$('reload').onclick = async () => {
+  const c=connection(selectedId);
+  if (!windows || c.state!=='failed') return load();
+  if (busy || c.id) return;
+  busy=true; render();
+  try {
+    await request('recheckCleanup',{profileId:c.profileId,sessionId:c.endedId});
+    c.state='idle'; c.error=null; setError(null);
+  } catch(error) { c.error=error; }
+  finally { busy=false; render(); }
+};
 $('runtime-note').textContent = native ? '运行环境：Tauri 桌面客户端。' : '运行环境：网页预览，不具备本地操作权限。';
 let preferences={closeBehavior:'ask',minimizeToTray:true,lightweightMode:false,lightweightDelaySeconds:60,autoReconnect:true,ignoreCertificateErrors:false};
 function receivePreferences(value) {

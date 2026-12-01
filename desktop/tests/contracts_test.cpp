@@ -10,6 +10,23 @@
 class ContractTests : public QObject {
     Q_OBJECT
 private slots:
+    void windowsAdapterPreferences() {
+        geekoc::Profile profile{"example","Lab/VPN","vpn.example.com"};
+        QCOMPARE(geekoc::systemAdapterName(profile),QString("GeekOC-Lab-VPN"));
+        profile.adapterName="Lab 2";
+        profile.networkCategory="private";
+        const auto decoded=geekoc::decodeProfiles(geekoc::encodeProfiles({profile})).first();
+#ifdef Q_OS_LINUX
+        QCOMPARE(geekoc::systemAdapterName(decoded),QString("Lab-2"));
+        profile.adapterName=QString::fromUtf8("GeekOC-测试链路");
+        QCOMPARE(geekoc::systemAdapterName(profile),QString::fromUtf8("GeekOC-测试"));
+#else
+        QCOMPARE(geekoc::systemAdapterName(decoded),profile.adapterName);
+#endif
+        QCOMPARE(decoded.networkCategory,profile.networkCategory);
+        profile.adapterName="Lab*";
+        QVERIFY_EXCEPTION_THROWN(geekoc::encodeProfiles({profile}),std::runtime_error);
+    }
     void udpOptionPreservesLegacyConnections() {
         auto profiles = geekoc::decodeProfiles(R"({"schemaVersion":1,"profiles":[{"id":"legacy","name":"Legacy","server":"vpn.example.com"}]})");
         QVERIFY(!profiles[0].enableUdp);

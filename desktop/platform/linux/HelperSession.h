@@ -20,9 +20,9 @@ public:
         pollfd fd{control_.get(),POLLIN,0};
         return poll(&fd,1,0)>0 && (fd.revents & (POLLHUP|POLLERR|POLLNVAL));
     }
-    int start(const std::string &id, const Plan &plan, int cancelled) {
+    int start(const std::string &id, const LinuxPlan &plan, int cancelled) {
         { std::lock_guard guard(mutex_); stopRequested_ = false; }
-        check(valid(plan), "invalid_network_plan");
+        check(valid(plan.network), "invalid_network_plan");
         Handle listener(socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0)); check(listener.valid(), "pipe_create_failed");
         socklen_t length = 0; const auto address = socketAddress(getuid(), getpid(), id, length);
         check(bind(listener.get(), reinterpret_cast<const sockaddr *>(&address), length) == 0 && listen(listener.get(), 1) == 0, "pipe_create_failed");
@@ -58,7 +58,8 @@ public:
             int fd=-1; memcpy(&fd,CMSG_DATA(header),sizeof(fd)); tun.reset(fd);
         }
         check(count==sizeof(reply) && !(message.msg_flags & (MSG_TRUNC|MSG_CTRUNC)) && reply.magic==Magic, "invalid_helper_reply");
-        if (reply.error) throw PlatformError(reply.error==EEXIST ? "route_conflict" : "network_setup_failed", int(reply.error));
+        if (reply.error) throw PlatformError(reply.error==EADDRINUSE ? "adapter_name_conflict" :
+            reply.error==EEXIST ? "route_conflict" : "network_setup_failed", int(reply.error));
         check(reply.phase==1 && tun.valid(), "tunnel_transport_failed");
         started_=true; return tun.release();
     }

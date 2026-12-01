@@ -1,4 +1,5 @@
 #include "platform/linux/PosixHandles.h"
+#include "core/AdapterName.h"
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QDir>
@@ -69,8 +70,12 @@ int main(int argc,char **argv) {
         socklen_t length=0; const auto address=socketAddress(status.st_uid,parent,argv[4],length);
         check(connect(control.get(),reinterpret_cast<const sockaddr *>(&address),length)==0,"pipe_open_failed");
         const auto credentials=peer(control.get()); check(credentials.pid==parent && credentials.uid==status.st_uid,"pipe_peer_mismatch");
-        Plan plan{};
-        check(waitReadable(control.get(),-1,5000) && recv(control.get(),&plan,sizeof(plan),MSG_TRUNC)==sizeof(plan) && valid(plan),"invalid_network_plan");
+        LinuxPlan packet{};
+        const auto &plan=packet.network;
+        check(waitReadable(control.get(),-1,5000) && recv(control.get(),&packet,sizeof(packet),MSG_TRUNC)==sizeof(packet) && valid(plan),"invalid_network_plan");
+        check(packet.interfaceName[IFNAMSIZ-1]==0,"invalid_adapter_name");
+        name=QString::fromUtf8(packet.interfaceName);
+        check(geekoc::validAdapterName(name.toStdU16String()) && !name.contains(' '),"invalid_adapter_name");
         Handle setupLock(open("/run/lock/geekoctunnel-network.lock",O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0600));
         struct stat lockInfo{};
         check(setupLock.valid() && fstat(setupLock.get(),&lockInfo)==0 && lockInfo.st_uid==0 && S_ISREG(lockInfo.st_mode) && !(lockInfo.st_mode & 0077),"network_lock_failed");
@@ -78,22 +83,23 @@ int main(int argc,char **argv) {
         for(int i=0;i<400 && !locked;++i) { locked=flock(setupLock.get(),LOCK_EX|LOCK_NB)==0; if(!locked) usleep(50000); }
         check(locked,"network_setup_busy");
         rejectConflicts(plan);
-        name="goc"+QString::fromLatin1(argv[4]).remove('-').left(11);
-        check(if_nametoindex(name.toUtf8().constData())==0,"adapter_already_exists");
+        if(if_nametoindex(name.toUtf8().constData())) throw PlatformError("adapter_name_conflict",EADDRINUSE);
         tun.reset(open("/dev/net/tun",O_RDWR|O_CLOEXEC|O_NONBLOCK)); check(tun.valid(),"tun_open_failed");
-        ifreq request{}; request.ifr_flags=IFF_TUN|IFF_NO_PI;
+        ifreq request{}; request.ifr_flags=IFF_TUN|IFF_NO_PI|IFF_TUN_EXCL;
         const auto encoded=name.toUtf8(); memcpy(request.ifr_name,encoded.constData(),size_t(encoded.size()));
-        check(ioctl(tun.get(),TUNSETIFF,&request)==0,"tun_create_failed"); created=true;
+        if(ioctl(tun.get(),TUNSETIFF,&request)<0) throw PlatformError("tun_create_failed",errno==EBUSY ? EADDRINUSE : errno);
+        created=true;
         const auto index=if_nametoindex(encoded.constData()); check(index!=0,"interface_not_found"); reply.luid=index;
         run("/usr/sbin/ip",{"address","add",QHostAddress(plan.address).toString()+"/32","dev",name});
         run("/usr/sbin/ip",{"link","set","dev",name,"mtu",QString::number(plan.mtu),"up"});
         for(uint32_t i=0;i<plan.routeCount;++i)
             run("/usr/sbin/ip",{"route","add",QHostAddress(plan.routes[i].network).toString()+"/"+QString::number(plan.routes[i].prefix),"dev",name,"metric","50"});
         if(plan.dnsCount) {
-            QStringList servers{"dns",name}; for(uint32_t i=0;i<plan.dnsCount;++i) servers.append(QHostAddress(plan.dns[i]).toString());
+            const auto link=QString::number(index);
+            QStringList servers{"dns",link}; for(uint32_t i=0;i<plan.dnsCount;++i) servers.append(QHostAddress(plan.dns[i]).toString());
             run("/usr/bin/resolvectl",servers); dnsConfigured=true;
-            run("/usr/bin/resolvectl",{"domain",name,"~."});
-            run("/usr/bin/resolvectl",{"default-route",name,"yes"});
+            run("/usr/bin/resolvectl",{"domain",link,"~."});
+            run("/usr/bin/resolvectl",{"default-route",link,"yes"});
         }
         setupLock.reset();
         reply.phase=1;
@@ -113,7 +119,7 @@ int main(int argc,char **argv) {
       catch(...) { reply.error=EIO; }
     bool clean=true;
     if(created) {
-        if(dnsConfigured) { try { run("/usr/bin/resolvectl",{"revert",name}); } catch(...) { /* Removing the link also removes its resolved configuration. */ } }
+        if(dnsConfigured) { try { run("/usr/bin/resolvectl",{"revert",QString::number(reply.luid)}); } catch(...) { /* Removing the link also removes its resolved configuration. */ } }
         tun.reset();
         // An injected TUN fd is caller-owned. Wait for Core to close its copy too.
         for(int i=0;i<100 && if_nametoindex(name.toUtf8().constData())==reply.luid;++i) usleep(50000);

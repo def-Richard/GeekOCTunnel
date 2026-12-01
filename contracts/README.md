@@ -12,6 +12,11 @@ false so existing configurations keep their TCP behavior. Older previews that do
 not recognize this field cannot import the new export. Global certificate bypass
 is local application policy and never part of an exported server trust decision.
 
+Windows and Linux share the optional `adapterName` field (up to 48 characters).
+Omitting it derives the name from the server name. Linux replaces spaces with
+hyphens and keeps whole characters up to the kernel limit of 15 UTF-8 bytes.
+The optional Windows `networkCategory` field accepts `public` or `private`.
+
 `fixtures/server-addresses.tsv` is one shared golden file consumed by C++ Qt Test
 and Android JVM tests. Each noncomment line has input and normalized output separated
 by a tab; `!` means reject. The format needs no additional Kotlin JSON dependency.

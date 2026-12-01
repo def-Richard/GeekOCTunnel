@@ -25,6 +25,10 @@ fn native_directory(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String
 
 #[tauri::command]
 async fn desktop_request(app: tauri::AppHandle, request: serde_json::Value) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    if request["operation"] == "recheckCleanup" {
+        return vpn::recheck_cleanup(&app,&request).await;
+    }
     let executable = native_directory(&app)?.join(if cfg!(windows) {
         "geekoctunnel-bridge.exe"
     } else { "geekoctunnel-bridge" });

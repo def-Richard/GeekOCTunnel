@@ -104,6 +104,11 @@ export function renderConnection() {
   $('tunnel-gateway').textContent=network?.gateway || '—';
   $('tunnel-mtu').textContent=network ? String(network.mtu) : '—';
   $('tunnel-transport').textContent=network?.transport || '—';
+  $('adapter-name').textContent=network?.adapterName || '—';
+  const categories={public:'公共网络',private:'专用网络',domain:'域网络',unknown:'Windows 尚未识别'};
+  const actual=network?.networkCategory, requested=network?.requestedCategory;
+  $('adapter-category').textContent=actual ? categories[actual] +
+    (requested && actual!==requested ? `（已请求${categories[requested]}，未生效）` : '') : '—';
   listValues('tunnel-dns',network?.dns || [],network ? '服务器未下发 DNS，保留系统 DNS。' : '连接后显示是否下发 DNS。');
   const routes=network?.routes || [];
   $('route-count').textContent=String(routes.length);
@@ -183,6 +188,9 @@ function eventFor(c, expectedId, event) {
     c.network=event.details; c.networkGeneration=c.generation;
     const routes=event.details?.routes?.length || 0, dns=event.details?.dns?.length || 0;
     if(!event.replayOnly) appendLog(c,`已取得隧道配置：${routes} 条路由，${dns ? `${dns} 个 DNS 服务器` : '服务器未下发 DNS'}。`,'info',event.timestamp);
+  } else if(event.event==='adapter') {
+    c.network={...c.network,...event.details,transport:c.network?.transport || event.details.transport};
+    c.networkGeneration=c.generation;
   } else if(event.event==='transport') {
     if(c.network) c.network.transport=event.transport;
   } else if(event.event==='log') {
@@ -202,6 +210,8 @@ function eventFor(c, expectedId, event) {
     dismissChallenge(c);
     if(c.connectedAt) { c.duration=Date.now()-c.connectedAt; c.connectedAt=0; }
     c.id=''; c.stopping=false; c.state=event.cleanupConfirmed ? 'idle':'failed';
+    c.endedId=expectedId;
+    if(event.rechecked) c.error=null;
     if(event.error) fail(c,event.error,event);
   }
   redraw();
@@ -211,7 +221,7 @@ export async function connectSelected() {
   const c=connection(profile.id);
   if(c.id) { await disconnect(c); return; }
   await ready;
-  if(c.id) return;
+  if(c.id || c.state==='failed') return;
   if(running().length>=8) { fail(c,'session_limit'); redraw(); return; }
   Object.assign(c,{id:crypto.randomUUID(),name:profile.name,server:profile.server,state:'preparing',generation:1,sequence:0,network:null,error:null,
     remember:false,received:null,sent:null,connectedAt:0,duration:0,stopping:false});

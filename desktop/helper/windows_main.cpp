@@ -1,6 +1,8 @@
 #include "platform/windows/WinHandles.h"
 #include "core/NetworkProtocol.h"
 #include "platform/windows/InterfaceCleanup.h"
+#include "platform/windows/AdapterPlan.h"
+#include "platform/windows/NetworkCategory.h"
 #include <ws2ipdef.h>
 #include <iphlpapi.h>
 #include <sddl.h>
@@ -39,6 +41,21 @@ static std::wstring sid(HANDLE process) {
     check(GetTokenInformation(token.get(), TokenUser, buffer.data(), bytes, &bytes), "token_query_failed");
     wchar_t *text = nullptr; check(ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer.data())->User.Sid, &text), "sid_failed");
     std::wstring result(text); LocalFree(text); return result;
+}
+static GUID adapterGuid(const std::wstring &userSid, const WindowsPlan &request) {
+    // Keep the Windows network identity stable within the owning user and VPN profile.
+    const auto prefix = L"GeekOCTunnel/Wintun/v1/" + userSid + L"/";
+    auto bytes = reinterpret_cast<const UCHAR *>(prefix.data());
+    std::vector<UCHAR> identity(bytes, bytes + prefix.size() * sizeof(wchar_t));
+    identity.insert(identity.end(), std::begin(request.profileKey), std::end(request.profileKey));
+    std::array<UCHAR, 32> digest{};
+    check(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, identity.data(), ULONG(identity.size()),
+                     digest.data(), ULONG(digest.size())) == 0, "adapter_identity_failed");
+    GUID guid{};
+    memcpy(&guid, digest.data(), sizeof(guid));
+    guid.Data3 = (guid.Data3 & 0x0fff) | 0x8000;
+    guid.Data4[0] = (guid.Data4[0] & 0x3f) | 0x80;
+    return guid;
 }
 static HMODULE verifiedDriver(Handle &file) {
     const auto path = sibling(L"wintun.dll");
@@ -80,12 +97,12 @@ struct Network {
     std::vector<MIB_IPFORWARD_ROW2> routes;
     ~Network() { for (auto i = routes.rbegin(); i != routes.rend(); ++i) DeleteIpForwardEntry2(&*i); }
     void configure(const Plan &plan) {
-        MIB_IPINTERFACE_ROW interface{}; InitializeIpInterfaceEntry(&interface);
-        interface.Family = AF_INET; interface.InterfaceLuid = luid;
-        auto error = GetIpInterfaceEntry(&interface); if (error) throw WinError("interface_read_failed", error);
-        interface.NlMtu = plan.mtu; interface.UseAutomaticMetric = FALSE; interface.Metric = 50;
-        interface.SitePrefixLength = 0;
-        error = SetIpInterfaceEntry(&interface); if (error) throw WinError("interface_config_failed", error);
+        MIB_IPINTERFACE_ROW ipInterface{}; InitializeIpInterfaceEntry(&ipInterface);
+        ipInterface.Family = AF_INET; ipInterface.InterfaceLuid = luid;
+        auto error = GetIpInterfaceEntry(&ipInterface); if (error) throw WinError("interface_read_failed", error);
+        ipInterface.NlMtu = plan.mtu; ipInterface.UseAutomaticMetric = FALSE; ipInterface.Metric = 50;
+        ipInterface.SitePrefixLength = 0;
+        error = SetIpInterfaceEntry(&ipInterface); if (error) throw WinError("interface_config_failed", error);
         MIB_UNICASTIPADDRESS_ROW address{}; InitializeUnicastIpAddressEntry(&address);
         address.InterfaceLuid = luid; address.Address.Ipv4.sin_family = AF_INET;
         address.Address.Ipv4.sin_addr.S_un.S_addr = htonl(plan.address);
@@ -151,12 +168,19 @@ int wmain(int argc, wchar_t **argv) {
         check(id.size() == 36 && std::all_of(id.begin(), id.end(), [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || c == L'-'; }), "invalid_session");
         Handle parent(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
         check(parent.valid() && _wcsicmp(executablePath(parent.get()).c_str(), sibling(L"geekoctunnel-core.exe").c_str()) == 0, "parent_identity_failed");
-        check(sid(parent.get()) == sid(GetCurrentProcess()), "parent_user_mismatch");
+        const auto userSid = sid(parent.get());
+        check(userSid == sid(GetCurrentProcess()), "parent_user_mismatch");
         const auto prefix = L"\\\\.\\pipe\\GeekOCTunnel-" + id;
         control = connectPipe(prefix + L"-control", pid); data = connectPipe(prefix + L"-data", pid);
-        Plan plan{};
-        check(transfer(control.get(), false, &plan, sizeof(plan), stop.get()) && valid(plan), "invalid_network_plan");
+        WindowsPlan request{};
+        const Plan &plan=request.network;
+        check(transfer(control.get(), false, &request, sizeof(request), stop.get()) && valid(plan) &&
+              request.alias[geekoc::MaxAdapterName]==0 && geekoc::validAdapterName(request.alias) && request.category<=2, "invalid_network_plan");
+        const std::u16string alias(request.alias);
+        const std::wstring name(alias.begin(),alias.end());
         NetworkSetupLock setupLock;
+        NET_LUID existing{};
+        if (ConvertInterfaceAliasToLuid(name.c_str(),&existing)==NO_ERROR) throw WinError("adapter_name_conflict",ERROR_DUP_NAME);
         rejectConflicts(plan);
         Handle driverFile; auto module = verifiedDriver(driverFile);
         const auto close = api<WINTUN_CLOSE_ADAPTER_FUNC>(module, "WintunCloseAdapter");
@@ -166,17 +190,21 @@ int wmain(int argc, wchar_t **argv) {
         const auto allocate = api<WINTUN_ALLOCATE_SEND_PACKET_FUNC>(module, "WintunAllocateSendPacket");
         const auto sendPacket = api<WINTUN_SEND_PACKET_FUNC>(module, "WintunSendPacket");
         {
-            const auto name = L"GeekOC-" + id;
-            auto adapter = std::unique_ptr<_WINTUN_ADAPTER, decltype(close)>(api<WINTUN_CREATE_ADAPTER_FUNC>(module, "WintunCreateAdapter")(name.c_str(), L"GeekOCTunnel", nullptr), close);
+            const auto guid = adapterGuid(userSid, request);
+            auto adapter = std::unique_ptr<_WINTUN_ADAPTER, decltype(close)>(api<WINTUN_CREATE_ADAPTER_FUNC>(module, "WintunCreateAdapter")(name.c_str(), L"GeekOCTunnel", &guid), close);
             check(adapter != nullptr, "adapter_create_failed");
             Network network; api<WINTUN_GET_ADAPTER_LUID_FUNC>(module, "WintunGetAdapterLUID")(adapter.get(), &network.luid);
             reply.luid = network.luid.Value;
+            wchar_t actualName[IF_MAX_STRING_SIZE+1]{};
+            check(ConvertInterfaceLuidToAlias(&network.luid,actualName,std::size(actualName))==NO_ERROR,"interface_read_failed");
+            if (_wcsicmp(name.c_str(),actualName)!=0) throw WinError("adapter_name_conflict",ERROR_DUP_NAME);
             network.configure(plan);
             auto session = std::unique_ptr<_TUN_SESSION, decltype(endSession)>(api<WINTUN_START_SESSION_FUNC>(module, "WintunStartSession")(adapter.get(), WINTUN_MIN_RING_CAPACITY), endSession);
             check(session != nullptr, "wintun_session_failed");
             setupLock.unlock();
             const auto readEvent = api<WINTUN_GET_READ_WAIT_EVENT_FUNC>(module, "WintunGetReadWaitEvent")(session.get());
             reply.phase = 1; reply.error = 0; reply.luid = network.luid.Value;
+            reply.reserved = configureCategory(network.luid,request.category);
             check(transfer(control.get(), true, &reply, sizeof(reply), stop.get()), "ready_reply_failed");
             Threads threads{stop.get(), {}, {}};
             threads.outbound = std::thread([&] {

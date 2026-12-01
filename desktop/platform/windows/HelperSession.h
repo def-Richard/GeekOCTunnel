@@ -1,5 +1,7 @@
 #pragma once
 #include "WinHandles.h"
+#include "InterfaceCleanup.h"
+#include "AdapterPlan.h"
 #include "core/NetworkProtocol.h"
 #include <sddl.h>
 #include <shellapi.h>
@@ -10,6 +12,9 @@ class HelperSession {
     Handle process_, control_, data_, ioStop_{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     std::mutex controlMutex_;
     bool started_ = false;
+    bool stopSent_ = false;
+    NET_LUID adapter_{};
+    unsigned category_ = 0;
     static Handle pipe(const std::wstring &name) {
         HANDLE raw = nullptr; check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw), "token_query_failed"); Handle token(raw);
         DWORD bytes = 0; GetTokenInformation(token.get(), TokenUser, nullptr, 0, &bytes);
@@ -47,11 +52,14 @@ class HelperSession {
 public:
     ~HelperSession() { stop(); }
     bool transportLost() { return false; } // The Windows packet pipe reports Helper death to OpenConnect.
-    HANDLE start(const std::string &key, const Plan &plan, HANDLE cancelled) {
+    uint64_t adapterLuid() const { return adapter_.Value; }
+    unsigned category() const { return category_; }
+    HANDLE start(const std::string &key, const WindowsPlan &plan, HANDLE cancelled) {
         const std::wstring id(key.begin(), key.end());
-        check(valid(plan), "invalid_network_plan");
+        check(valid(plan.network), "invalid_network_plan");
+        adapter_.Value = 0;
         const auto prefix = L"\\\\.\\pipe\\GeekOCTunnel-" + id;
-        { std::lock_guard guard(controlMutex_); control_ = pipe(prefix + L"-control"); }
+        { std::lock_guard guard(controlMutex_); stopSent_=false; control_ = pipe(prefix + L"-control"); }
         data_ = pipe(prefix + L"-data");
         const auto executable = sibling(L"geekoctunnel-helper.exe");
         const auto arguments = L"--parent " + std::to_wstring(GetCurrentProcessId()) + L" --session " + id;
@@ -64,18 +72,21 @@ public:
         process_.reset(launch.hProcess); const auto pid = GetProcessId(process_.get());
         accept(control_.get(), cancelled, pid); accept(data_.get(), cancelled, pid);
         check(WaitForSingleObject(cancelled, 0) == WAIT_TIMEOUT, "cancelled");
-        Plan copy = plan;
+        WindowsPlan copy = plan;
         check(transfer(control_.get(), true, &copy, sizeof(copy), cancelled), "helper_plan_failed");
         Reply response;
         check(transfer(control_.get(), false, &response, sizeof(response), cancelled, 30000), "helper_setup_failed");
+        if (response.magic == Magic) adapter_.Value = response.luid;
         if (response.magic != Magic || response.phase != 1 || response.error)
-            throw WinError(response.error == ERROR_OBJECT_ALREADY_EXISTS ? "route_conflict" : "network_setup_failed", response.error);
+            throw WinError(response.error == ERROR_DUP_NAME ? "adapter_name_conflict" :
+                response.error == ERROR_OBJECT_ALREADY_EXISTS ? "route_conflict" : "network_setup_failed", response.error);
+        category_ = response.reserved;
         started_ = true;
         return data_.release(); // OpenConnect owns this handle after successful attachment.
     }
     void requestStop() {
         std::lock_guard guard(controlMutex_);
-        if (control_.valid()) { unsigned char command = 1; transfer(control_.get(), true, &command, 1, ioStop_.get(), 1000); }
+        if (control_.valid() && !stopSent_) { unsigned char command = 1; stopSent_=transfer(control_.get(), true, &command, 1, ioStop_.get(), 1000); }
     }
     bool stop() {
         requestStop();
@@ -87,9 +98,14 @@ public:
                 clean = transfer(control_.get(), false, &response, sizeof(response), ioStop_.get(), 10000)
                     && response.magic == Magic && response.phase == 2 && response.error == 0;
             }
-            clean &= WaitForSingleObject(process_.get(), 10000) == WAIT_OBJECT_0;
-            DWORD exit = STILL_ACTIVE;
-            clean &= GetExitCodeProcess(process_.get(), &exit) && exit == 0;
+            if (WaitForSingleObject(process_.get(), 10000) != WAIT_OBJECT_0) clean = false;
+            else if (adapter_.Value) {
+                // A lost final pipe reply is recoverable once the helper exited and its interface is gone.
+                clean = interfaceRemovalStatus(adapter_) == NO_ERROR;
+            } else {
+                DWORD code = STILL_ACTIVE;
+                clean &= GetExitCodeProcess(process_.get(), &code) && code == 0;
+            }
         }
         control_.reset(); data_.reset(); process_.reset(); started_ = false;
         return clean;

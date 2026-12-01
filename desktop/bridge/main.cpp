@@ -1,3 +1,6 @@
+#ifdef _WIN32
+#include "platform/windows/InterfaceCleanup.h"
+#endif
 #include "core/DesktopBridge.h"
 #include <QCoreApplication>
 #include <QCommandLineParser>
@@ -15,9 +18,21 @@ int main(int argc, char **argv) {
     app.setApplicationName("GeekOCTunnel-Desktop-Preview");
     app.setOrganizationName("GeekOCTunnel");
     QCommandLineParser parser;
+#ifdef _WIN32
+    parser.addOption({"check-removal","Check whether this interface LUID is absent.","luid"});
+#endif
     parser.addHelpOption();
     parser.addOption({"smoke-test", "Use disposable configuration for a process-level transport test."});
     parser.process(app);
+#ifdef _WIN32
+    if (parser.isSet("check-removal")) {
+        bool ok=false;
+        NET_LUID luid{}; luid.Value=parser.value("check-removal").toULongLong(&ok);
+        if (!ok || !luid.Value) return 1;
+        const auto status=geekoc::vpn::interfaceRemovalStatus(luid);
+        return status==NO_ERROR ? 0 : status==ERROR_BUSY ? 2 : 1;
+    }
+#endif
     QTemporaryDir temporary;
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);

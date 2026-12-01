@@ -1,4 +1,5 @@
 #include "ProfileStore.h"
+#include "AdapterName.h"
 #include <QFile>
 #include <QHostAddress>
 #include <QJsonArray>
@@ -65,6 +66,20 @@ static void keys(const QJsonObject &object, const QSet<QString> &allowed) {
         require(allowed.contains(it.key()), "unknown_field");
 }
 
+QString systemAdapterName(const Profile &profile) {
+    QString alias = "GeekOC-";
+    for (const QChar c : profile.name) {
+        if (alias.size() == MaxAdapterName) break;
+        alias += adapterCharacter(c.unicode()) ? c : QChar('-');
+    }
+    alias = profile.adapterName.isEmpty() ? alias.trimmed() : profile.adapterName;
+#ifdef Q_OS_LINUX
+    alias.replace(' ', '-');
+    while (alias.toUtf8().size() > 15) alias.chop(1);
+#endif
+    return alias;
+}
+
 QList<Profile> decodeProfiles(const QByteArray &json) {
     require(json.size() <= MaxConfigBytes, "config_too_large");
     QJsonParseError error;
@@ -83,13 +98,21 @@ QList<Profile> decodeProfiles(const QByteArray &json) {
     for (const auto &value : array) {
         require(value.isObject(), "invalid_profile");
         const auto object = value.toObject();
-        keys(object, {"id", "name", "server", "ignoreCertificateErrors", "enableUdp"});
+        keys(object, {"id", "name", "server", "ignoreCertificateErrors", "enableUdp", "adapterName", "networkCategory"});
         require(object.value("id").isString() && object.value("name").isString()
                 && object.value("server").isString(), "invalid_profile");
         Profile profile{object.value("id").toString(), object.value("name").toString().trimmed(),
                         normalizeServer(object.value("server").toString())};
         require(!object.contains("enableUdp") || object.value("enableUdp").isBool(), "invalid_profile");
         profile.enableUdp = object.value("enableUdp").toBool(false);
+        if (object.contains("adapterName")) {
+            profile.adapterName = object.value("adapterName").toString();
+            require(validAdapterName(profile.adapterName.toStdU16String()), "invalid_adapter_name");
+        }
+        if (object.contains("networkCategory")) {
+            profile.networkCategory = object.value("networkCategory").toString();
+            require(profile.networkCategory == "public" || profile.networkCategory == "private", "invalid_network_category");
+        }
         require(idPattern.match(profile.id).hasMatch() && !ids.contains(profile.id), "invalid_profile_id");
         require(!profile.name.isEmpty() && profile.name.size() <= 128, "invalid_profile_name");
         for (const auto c : profile.name)
@@ -107,8 +130,13 @@ QList<Profile> decodeProfiles(const QByteArray &json) {
 QByteArray encodeProfiles(const QList<Profile> &profiles) {
     QJsonArray array;
     for (const auto &profile : profiles)
-        array.append(QJsonObject{{"id", profile.id}, {"name", profile.name}, {"server", profile.server},
-                                 {"ignoreCertificateErrors", false}, {"enableUdp", profile.enableUdp}});
+    {
+        QJsonObject item{{"id", profile.id}, {"name", profile.name}, {"server", profile.server},
+                         {"ignoreCertificateErrors", false}, {"enableUdp", profile.enableUdp}};
+        if (!profile.adapterName.isEmpty()) item.insert("adapterName", profile.adapterName);
+        if (!profile.networkCategory.isEmpty()) item.insert("networkCategory", profile.networkCategory);
+        array.append(item);
+    }
     const auto json = QJsonDocument(QJsonObject{{"schemaVersion", 1}, {"profiles", array}}).toJson();
     decodeProfiles(json);
     return json;

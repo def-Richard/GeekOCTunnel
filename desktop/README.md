@@ -23,6 +23,13 @@ results and the [roadmap](../doc/NEXT_CROSS_PLATFORM_PLAN.md) for later work.
 - Certificate review showing the endpoint and fingerprint. An exception applies
   only to that challenge; importing a profile cannot disable TLS validation.
 - Per-server connection state, assigned IP, gateway, MTU, routes, DNS and actual traffic counters.
+- On Windows and Linux, the temporary adapter defaults to `GeekOC-<server name>`.
+  Linux converts spaces to hyphens and limits the interface name to 15 UTF-8 bytes.
+  The profile editor previews the system name and checks for conflicts on save.
+  On Windows, edit a server to
+  choose its adapter name and request a public or private network. Connection details show
+  the category Windows assigned. Run `ncpa.cpl` while connected to view the adapter.
+  After disconnecting, Refresh can recheck removal against the Windows interface table.
 - Bounded in-memory logs for authentication, certificates, network setup and reconnects;
   raw protocol messages, passwords and cookies are never copied into the log.
 - Automatic backoff after transient network failures or server restarts. Authentication

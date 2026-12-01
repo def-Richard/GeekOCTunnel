@@ -18,7 +18,9 @@
           "name": { "type": "string", "minLength": 1, "maxLength": 128 },
           "server": { "type": "string", "minLength": 1, "maxLength": 2048 },
           "ignoreCertificateErrors": { "const": false },
-          "enableUdp": { "type": "boolean", "default": false }
+          "enableUdp": { "type": "boolean", "default": false },
+          "adapterName": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^(?! )[A-Za-z0-9㐀-鿿 _-]*[A-Za-z0-9㐀-鿿_-]$" },
+          "networkCategory": { "enum": ["public", "private"] }
         }
       }
     }

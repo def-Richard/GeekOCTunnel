@@ -11,7 +11,8 @@ impl Replay {
     fn record(&mut self, event: &Value) {
         let kind=event["event"].as_str().unwrap_or("");
         if let Some(name)=event["profileName"].as_str() {self.name=name.chars().take(128).collect();}
-        if matches!(kind,"state"|"network"|"statistics"|"transport"|"ended"|"error") {
+        if kind=="state" && event["state"]=="preparing" { self.latest.remove("adapter"); }
+        if matches!(kind,"state"|"network"|"adapter"|"statistics"|"transport"|"ended"|"error") {
             self.latest.insert(kind.into(),event.clone());
         }
         if kind=="permission" {
@@ -107,12 +108,63 @@ pub fn vpn_clear_log(state: tauri::State<'_, Sessions>, profile_id: String) {
 }
 fn publish(app: &tauri::AppHandle, profile: &str, event: Value) {
     let state=app.state::<Sessions>();
-    if let Some(view)=state.views.lock().unwrap_or_else(|e|e.into_inner()).get_mut(profile) { view.record(&event); }
+    if let Some(view)=state.views.lock().unwrap_or_else(|e|e.into_inner()).get_mut(profile) {
+        if !view.id.is_empty() && event["sessionId"]!=view.id { return; }
+        view.record(&event);
+    }
     let needs_input=matches!(event["event"].as_str(),Some("authentication"|"certificate"));
     let changes_tray=matches!(event["event"].as_str(),Some("state"|"authentication"|"certificate"|"permission"|"error"|"ended"));
     let _=app.emit_to("main","vpn-event",json!({"profileId":profile,"event":event}));
     if changes_tray {crate::tray_status::refresh(app);}
     if needs_input { crate::desktop::show(app); }
+}
+
+#[cfg(windows)]
+fn observed_luid(view: &Replay) -> Option<u64> {
+    view.latest.get("adapter")?["details"]["adapterLuid"].as_str()?.parse::<u64>().ok().filter(|v|*v!=0)
+}
+
+#[cfg(windows)]
+async fn check_removal(app: &tauri::AppHandle, luid: u64) -> Result<(),String> {
+    let mut probe=tokio::process::Command::new(crate::native_directory(app)?.join("geekoctunnel-bridge.exe"));
+    probe.creation_flags(0x08000000).kill_on_drop(true).arg("--check-removal").arg(luid.to_string());
+    let status=tokio::time::timeout(Duration::from_secs(8),probe.status()).await
+        .map_err(|_|"cleanup_check_failed")?.map_err(|_|"cleanup_check_failed")?;
+    match status.code() {
+        Some(0)=>Ok(()),
+        Some(2)=>Err("adapter_still_present".into()),
+        _=>Err("cleanup_check_failed".into()),
+    }
+}
+
+#[cfg(windows)]
+pub async fn recheck_cleanup(app: &tauri::AppHandle, request: &Value) -> Result<Value,String> {
+    let profile=request["profileId"].as_str().ok_or("invalid_request")?;
+    let id=request["sessionId"].as_str().ok_or("invalid_request")?;
+    let state=app.state::<Sessions>();
+    let luid={
+        let views=state.views.lock().map_err(|_|"session_failed")?;
+        let view=views.get(profile).filter(|v|v.id==id).ok_or("stale_session")?;
+        if view.latest.get("ended").is_none_or(|e|e["cleanupConfirmed"]!=false) { return Err("stale_session".into()); }
+        observed_luid(view).ok_or("cleanup_identity_missing")?
+    };
+    check_removal(app,luid).await?;
+    {
+        let mut views=state.views.lock().map_err(|_|"session_failed")?;
+        let view=views.get_mut(profile).filter(|v|v.id==id).ok_or("stale_session")?;
+        let mut ended=view.latest.get("ended").cloned().ok_or("stale_session")?;
+        ended["cleanupConfirmed"]=json!(true);
+        ended["error"]=json!("");
+        ended["rechecked"]=json!(true);
+        view.recent.retain(|e|e["event"]!="ended");
+        view.latest.remove("error");
+        view.record(&ended);
+        if !views.values().any(|v|v.latest.get("ended").is_some_and(|e|e["cleanupConfirmed"]==false)) {
+            state.close_failed.store(false,Ordering::SeqCst);
+        }
+    }
+    crate::tray_status::refresh(app);
+    Ok(json!({"ok":true}))
 }
 
 fn can_start(active: &HashMap<String, Active>, id: &str, profile: &str) -> bool {
@@ -200,6 +252,7 @@ async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: toki
     let mut sequence = 0_u64;
     let mut generation = 1_u64;
     let mut stopped=false;
+    let mut terminal=false;
     let outcome: Result<(), &'static str> = async {
         let mut input = child.stdin.take().ok_or("session_start_failed")?;
         let mut output = BufReader::new(child.stdout.take().ok_or("session_start_failed")?);
@@ -219,11 +272,14 @@ async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: toki
                     sequence = event["sequence"].as_u64().unwrap_or(0);
                     generation = next_generation;
                     clean=cleanup_after_event(clean,&event);
+                    terminal=event["event"]=="state" && event["cleanupConfirmed"].is_boolean()
+                        && matches!(event["state"].as_str(),Some("idle"|"failed"));
                     publish(&app,&profile,event);
                     drop(next);
                     next = Box::pin(read_event(&mut output));
                 }
                 Some(request) = commands.recv() => {
+                    if stopped || terminal { continue; }
                     if request["action"] == "stop" && stop_deadline.is_none() {
                         stopped=true;
                         stop_deadline = Some(tokio::time::Instant::now() + Duration::from_secs(25));
@@ -231,7 +287,13 @@ async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: toki
                     let mut bytes = (request.to_string() + "\n").into_bytes();
                     let result = tokio::time::timeout(Duration::from_secs(2), input.write_all(&bytes)).await;
                     bytes.fill(0);
-                    result.map_err(|_| "session_write_failed")?.map_err(|_| "session_write_failed")?;
+                    match result {
+                        Ok(Ok(()))=>(),
+                        Ok(Err(error)) if error.kind()==std::io::ErrorKind::BrokenPipe=>{
+                            stop_deadline.get_or_insert(tokio::time::Instant::now()+Duration::from_secs(5));
+                        }
+                        _=>return Err("session_write_failed"),
+                    }
                 }
                 _ = async {
                     match stop_deadline {
@@ -247,6 +309,16 @@ async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: toki
     }.await;
     if outcome.is_err() { let _ = child.kill().await; }
     let state = app.state::<Sessions>();
+    let mut rechecked=false;
+    #[cfg(windows)]
+    if !clean {
+        let luid=state.views.lock().unwrap_or_else(|e|e.into_inner()).get(&profile)
+            .filter(|view|view.id==id).and_then(observed_luid);
+        if let Some(luid)=luid {
+            rechecked=check_removal(&app,luid).await.is_ok();
+            clean=rechecked;
+        }
+    }
     if !clean { state.close_failed.store(true, Ordering::SeqCst); }
     let empty = {
         let mut active = state.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -254,7 +326,7 @@ async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: toki
         active.is_empty()
     };
     publish(&app,&profile,json!({"schemaVersion":1,"event":"ended","sessionId":id,"sequence":sequence+1,"generation":generation,
-        "cleanupConfirmed":clean,"stopped":stopped,"error":outcome.err().unwrap_or(if clean { "" } else { "network_cleanup_unconfirmed" })}));
+        "cleanupConfirmed":clean,"rechecked":rechecked,"stopped":stopped,"error":if !clean {"network_cleanup_unconfirmed"} else {outcome.err().unwrap_or("")}}));
     if empty && state.closing.load(Ordering::SeqCst) {
         if !state.close_failed.load(Ordering::SeqCst) { app.exit(0); }
         else { state.closing.store(false, Ordering::SeqCst); crate::desktop::show(&app); }

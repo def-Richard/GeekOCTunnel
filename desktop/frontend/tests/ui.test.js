@@ -143,6 +143,26 @@ test('network details remain a labelled snapshot after disconnect and reset on a
   next.emit({event:'network',details:{address:'192.0.2.11',mtu:1400,routes:[],dns:[]}});
   expect(el('tunnel-dns').textContent).toContain('服务器未下发 DNS');
 });
+test('Windows refresh unlocks a failed session only after its adapter is confirmed absent',async()=>{
+  const agent=vi.spyOn(navigator,'userAgent','get').mockReturnValue('Windows NT 10.0');
+  try {
+    await start();
+    const session=await beginConnection();
+    session.emit({event:'adapter',details:{adapterName:'GeekOC-Lab',networkCategory:'public',requestedCategory:'private'}});
+    expect(el('adapter-name').textContent).toBe('GeekOC-Lab');
+    expect(el('adapter-category').textContent).toContain('未生效');
+    session.emit({event:'ended',cleanupConfirmed:false,error:'network_cleanup_unconfirmed'});
+    native.invoke.mockRejectedValueOnce('adapter_still_present');
+    el('reload').click();
+    await eventually(()=>expect(el('error-text').textContent).toContain('仍能找到'));
+    expect(el('connect').disabled).toBe(true);
+    native.invoke.mockResolvedValueOnce({ok:true});
+    el('reload').click();
+    await eventually(()=>expect(el('connect').disabled).toBe(false));
+    expect(native.invoke.mock.lastCall[1].request).toMatchObject({operation:'recheckCleanup',sessionId:session.sessionId,profileId:example.id});
+    expect(el('error').hidden).toBe(true);
+  } finally {agent.mockRestore();}
+});
 test('parallel sessions keep statistics and queued authentication replies separate',async()=>{
   native.invoke.mockImplementation(async command=>command==='desktop_preferences' ? {trayAvailable:true} : snapshot([example,{...example,id:'second',name:'Second'}]));
   await start(); const a=await beginConnection();

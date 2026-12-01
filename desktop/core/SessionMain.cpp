@@ -364,11 +364,33 @@ struct Session {
                 failureCode.clear();
                 const auto plan = networkPlan();
                 auto details=networkDetails(plan, serverRouteCount);
+                const auto alias = systemAdapterName(profile);
+                details.insert("adapterName",alias);
+#ifdef _WIN32
+                WindowsPlan request{plan};
+                const auto profileKey = QCryptographicHash::hash(credentialTarget.toUtf8(), QCryptographicHash::Sha256);
+                std::copy(profileKey.begin(), profileKey.end(), request.profileKey);
+                const auto wide = alias.toStdU16String();
+                require(validAdapterName(wide), "invalid_adapter_name");
+                std::copy(wide.begin(),wide.end(),request.alias);
+                request.category = profile.networkCategory=="public" ? 1 : profile.networkCategory=="private" ? 2 : 0;
+                details.insert("requestedCategory",profile.networkCategory);
+#else
+                LinuxPlan request{plan};
+                const auto encoded = alias.toUtf8();
+                require(!encoded.isEmpty() && encoded.size()<int(sizeof(request.interfaceName)), "invalid_adapter_name");
+                std::copy(encoded.begin(),encoded.end(),request.interfaceName);
+#endif
                 details.insert("certificateVerification",ignoreCertificateErrors ? "disabled" : "strict");
                 emit({{"event", "network"}, {"details", details}});
                 reportTransport(false);
                 emit({{"event", "permission"}});
-                Handle data(helper.start(id.toStdString(), plan, cancelled.get()));
+                Handle data(helper.start(id.toStdString(), request, cancelled.get()));
+#ifdef _WIN32
+                details.insert("adapterLuid",QString::number(helper.adapterLuid()));
+                details.insert("networkCategory",QStringList{"unknown","public","private","domain"}.value(int(helper.category()),"unknown"));
+                emit({{"event","adapter"},{"details",details}});
+#endif
                 require(api.openconnect_setup_tun_fd(vpn, tunnelArgument(data.get())) == 0, "tunnel_transport_failed");
 #ifdef _WIN32
                 data.release(); // Windows OpenConnect owns the HANDLE; POSIX injected descriptors remain caller-owned.
@@ -419,6 +441,9 @@ int main(int argc, char **argv) {
             const auto address = normalizeServer(parser.value("test-server"));
             require(address.startsWith("127.0.0.1:") || address.startsWith("localhost:"), "invalid_test_server");
             profile = {"verification-windows", "Local verification", address};
+#ifdef Q_OS_LINUX
+            profile.name = address.section(':',-1);
+#endif
         } else {
             require(!parser.isSet("ca-file"), "invalid_test_server");
             const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);

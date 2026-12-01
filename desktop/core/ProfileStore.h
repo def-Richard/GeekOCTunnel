@@ -8,7 +8,10 @@ struct Profile {
     QString name;
     QString server;
     bool enableUdp = false;
+    QString adapterName;
+    QString networkCategory;
 };
+QString systemAdapterName(const Profile &profile);
 
 // Throws a stable code, never includes the rejected value in diagnostics.
 QString normalizeServer(const QString &input);
