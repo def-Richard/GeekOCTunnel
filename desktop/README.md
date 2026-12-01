@@ -5,12 +5,12 @@ Tauri 2 interface manages server profiles, authentication and connection status.
 A shared C++ core handles the VPN protocol; a separately authorized helper
 configures the operating system's temporary tunnel interface.
 
-**Desktop preview: IPv4 split tunnels, up to eight independent servers.** Download the
-[Windows/Linux release](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.0-preview.2).
+**Desktop: IPv4 split tunnels, up to eight independent servers.** Download the
+[Windows/Linux release](https://github.com/def-Richard/GeekOCTunnel/releases/latest).
 See the [Windows validation report](../doc/DESKTOP_WINDOWS_DIAGNOSTICS.md) for measured
 results and the [roadmap](../doc/NEXT_CROSS_PLATFORM_PLAN.md) for later work.
 
-![Desktop preview on Linux, with an empty local workspace](assets/desktop-preview.png)
+![Desktop client on Linux, with an empty local workspace](assets/desktop-preview.png)
 
 ## Features
 
@@ -140,5 +140,7 @@ another connection instead of claiming normal disconnection.
 Tauri is MIT/Apache-2.0; Lucide is ISC. Qt, OpenConnect and Wintun retain their own
 licensing obligations; see [third-party notices](../THIRD_PARTY_NOTICES.md).
 Release archives include notices and checksums; matching third-party sources are
-attached to the same release. These are unsigned preview bundles. Upgrade/uninstall,
+attached to the same release. Desktop bundles are unsigned. Upgrade/uninstall,
 Wayland and long-duration roaming acceptance remain limited as documented.
+
+Desktop releases use the Android VERSION_NAME in version.properties. Run node desktop/frontend/scripts/sync-version.mjs from the repository root before tagging a release. The frontend prebuild also synchronizes the desktop manifests.

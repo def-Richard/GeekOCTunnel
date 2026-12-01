@@ -26,7 +26,7 @@ packages=(libxml2 libsecret-tools gnome-keyring libwebkit2gtk-4.1-0 libayatana-a
 case "${ID:-}:${VERSION_ID:-}" in
     debian:12) packages+=(libqt6core6 libqt6network6 libgtk-3-0 libgnutls30) ;;
     ubuntu:24.04) packages+=(libqt6core6t64 libqt6network6t64 libgtk-3-0t64 libgnutls30t64) ;;
-    *) echo '此预览包目前只验证 Debian 12 / Ubuntu 24.04 x64；其他系统请使用匹配的构建。' >&2
+    *) echo '此安装包目前只验证 Debian 12 / Ubuntu 24.04 x64；其他系统请使用匹配的构建。' >&2
        echo "Unsupported binary target: ${ID:-unknown} ${VERSION_ID:-unknown}. Do not substitute a different libxml2 ABI." >&2; exit 1 ;;
 esac
 missing=()

@@ -156,7 +156,7 @@ const messages = {
   unsupported_authentication: '服务器要求的认证方式暂不支持。当前支持账号、密码和选项表单。',
   tunnel_negotiation_failed: '服务器未能建立 VPN 隧道，请检查网关配置。',
   route_conflict: '服务器下发的路由与当前网络重叠，已取消连接。请先检查其他 VPN 和本地网络。',
-  full_tunnel_not_supported: '此预览暂不支持接管全部流量，请使用下发分流路由的服务器。',
+  full_tunnel_not_supported: '当前版本暂不支持接管全部流量，请使用下发分流路由的服务器。',
   unsupported_network_plan: '服务器下发了暂不支持的网络配置（例如 IPv6 或排除路由）。',
   network_setup_failed: '临时网卡或路由、DNS 配置失败，正在清理本次连接。',
   connection_lost: 'VPN 连接已中断，请重新连接。',

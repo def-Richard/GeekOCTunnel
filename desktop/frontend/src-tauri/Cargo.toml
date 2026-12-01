@@ -1,6 +1,6 @@
 [package]
 name = "geekoctunnel"
-version = "0.1.0"
+version = "0.1.24"
 description = "GeekOCTunnel desktop development preview"
 edition = "2021"
 
