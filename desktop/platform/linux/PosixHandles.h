@@ -15,6 +15,7 @@
 namespace geekoc::vpn {
 struct LinuxPlan {
     Plan network;
+    uint8_t profileKey[32]{};
     char interfaceName[IFNAMSIZ]{};
 };
 struct PlatformError : std::runtime_error {

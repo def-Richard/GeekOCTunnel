@@ -59,6 +59,7 @@ public:
         }
         check(count==sizeof(reply) && !(message.msg_flags & (MSG_TRUNC|MSG_CTRUNC)) && reply.magic==Magic, "invalid_helper_reply");
         if (reply.error) throw PlatformError(reply.error==EADDRINUSE ? "adapter_name_conflict" :
+            reply.error==EALREADY ? "previous_adapter_busy" :
             reply.error==EEXIST ? "route_conflict" : "network_setup_failed", int(reply.error));
         check(reply.phase==1 && tun.valid(), "tunnel_transport_failed");
         started_=true; return tun.release();

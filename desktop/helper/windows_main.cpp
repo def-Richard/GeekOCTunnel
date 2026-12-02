@@ -148,6 +148,15 @@ static void rejectConflicts(const Plan &plan) {
     FreeMibTable(table);
     if (conflict) throw WinError("route_conflict", ERROR_OBJECT_ALREADY_EXISTS);
 }
+
+static bool nameInUseByProfile(const std::wstring &name, const GUID &guid) {
+    GUID owner{}, none{};
+    const DWORD error = interfaceNameOwner(name.c_str(),owner);
+    if (error) throw WinError("interface_read_failed",error);
+    if (IsEqualGUID(owner,none)) return false;
+    if (!IsEqualGUID(owner,guid)) throw WinError("adapter_name_conflict",ERROR_DUP_NAME);
+    return true;
+}
 struct Threads {
     HANDLE stop;
     std::thread outbound, inbound;
@@ -179,8 +188,11 @@ int wmain(int argc, wchar_t **argv) {
         const std::u16string alias(request.alias);
         const std::wstring name(alias.begin(),alias.end());
         NetworkSetupLock setupLock;
-        NET_LUID existing{};
-        if (ConvertInterfaceAliasToLuid(name.c_str(),&existing)==NO_ERROR) throw WinError("adapter_name_conflict",ERROR_DUP_NAME);
+        const auto guid = adapterGuid(userSid, request);
+        for (unsigned i=0; nameInUseByProfile(name,guid); ++i) {
+            if (i==25) throw WinError("previous_adapter_busy",ERROR_BUSY);
+            Sleep(200);
+        }
         rejectConflicts(plan);
         Handle driverFile; auto module = verifiedDriver(driverFile);
         const auto close = api<WINTUN_CLOSE_ADAPTER_FUNC>(module, "WintunCloseAdapter");
@@ -190,14 +202,28 @@ int wmain(int argc, wchar_t **argv) {
         const auto allocate = api<WINTUN_ALLOCATE_SEND_PACKET_FUNC>(module, "WintunAllocateSendPacket");
         const auto sendPacket = api<WINTUN_SEND_PACKET_FUNC>(module, "WintunSendPacket");
         {
-            const auto guid = adapterGuid(userSid, request);
-            auto adapter = std::unique_ptr<_WINTUN_ADAPTER, decltype(close)>(api<WINTUN_CREATE_ADAPTER_FUNC>(module, "WintunCreateAdapter")(name.c_str(), L"GeekOCTunnel", &guid), close);
-            check(adapter != nullptr, "adapter_create_failed");
+            const auto create = api<WINTUN_CREATE_ADAPTER_FUNC>(module,"WintunCreateAdapter");
+            std::unique_ptr<_WINTUN_ADAPTER, decltype(close)> adapter(nullptr,close);
+            for (unsigned attempt=0;;++attempt) {
+                adapter.reset(create(name.c_str(),L"GeekOCTunnel",&guid));
+                if (adapter) break;
+                const DWORD error = GetLastError();
+                if (error!=ERROR_DUP_NAME && error!=ERROR_ALREADY_EXISTS && error!=ERROR_OBJECT_ALREADY_EXISTS)
+                    throw WinError("adapter_create_failed",error);
+                nameInUseByProfile(name,guid);
+                if (attempt==3) throw WinError("previous_adapter_busy",error);
+                Sleep(250 * (attempt+1));
+            }
             Network network; api<WINTUN_GET_ADAPTER_LUID_FUNC>(module, "WintunGetAdapterLUID")(adapter.get(), &network.luid);
             reply.luid = network.luid.Value;
             wchar_t actualName[IF_MAX_STRING_SIZE+1]{};
-            check(ConvertInterfaceLuidToAlias(&network.luid,actualName,std::size(actualName))==NO_ERROR,"interface_read_failed");
-            if (_wcsicmp(name.c_str(),actualName)!=0) throw WinError("adapter_name_conflict",ERROR_DUP_NAME);
+            for (unsigned i=0;;++i) {
+                const auto status=ConvertInterfaceLuidToAlias(&network.luid,actualName,std::size(actualName));
+                if (status==NO_ERROR && _wcsicmp(name.c_str(),actualName)==0) break;
+                nameInUseByProfile(name,guid);
+                if (i==20) throw WinError("adapter_name_pending",status ? status : ERROR_RETRY);
+                Sleep(100);
+            }
             network.configure(plan);
             auto session = std::unique_ptr<_TUN_SESSION, decltype(endSession)>(api<WINTUN_START_SESSION_FUNC>(module, "WintunStartSession")(adapter.get(), WINTUN_MIN_RING_CAPACITY), endSession);
             check(session != nullptr, "wintun_session_failed");
@@ -252,7 +278,16 @@ int wmain(int argc, wchar_t **argv) {
         }
         FreeLibrary(module);
         reply.phase = 2; reply.error = 0;
-    } catch (const WinError &error) { reply.error = error.code ? error.code : ERROR_INVALID_DATA; }
+    } catch (const WinError &error) {
+        reply.error = error.code ? error.code : ERROR_INVALID_DATA;
+        const std::string_view reason(error.what());
+        SetupFailure failure=SetupFailure::Other;
+        if (reason=="adapter_name_conflict") failure=SetupFailure::ForeignName;
+        else if (reason=="previous_adapter_busy") failure=SetupFailure::PreviousAdapter;
+        else if (reason=="adapter_name_pending") failure=SetupFailure::NamePending;
+        else if (reason=="route_conflict") failure=SetupFailure::Route;
+        reply.reserved=static_cast<uint32_t>(failure);
+    }
       catch (...) { reply.error = ERROR_INTERNAL_ERROR; }
     data.reset();
     const auto cleanup = reply.luid ? waitForInterfaceRemoval(NET_LUID{reply.luid}) : NO_ERROR;

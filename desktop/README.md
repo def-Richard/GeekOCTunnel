@@ -108,7 +108,9 @@ on Windows. The Windows patch carries raw IP packets between the ordinary core a
 the Wintun helper; the helper never receives login credentials.
 
 Windows distributes one `GeekOCTunnel.exe`. It embeds the native runtime and extracts
-verified files into a versioned per-user application cache. The configuration bridge
+verified files into `%LOCALAPPDATA%\GeekOCTunnel\Runtime`. On upgrade, the client
+stages and verifies the replacement before switching directories. Startup also reclaims
+unused legacy hash directories and old executable copies from portable updates. The configuration bridge
 runs briefly on demand; each connected VPN uses its own ordinary-user Core and
 privileged Helper. These processes exit after disconnect; there is no idle helper.
 The separate privilege boundary is intentional, even though distribution is one file.
@@ -143,4 +145,6 @@ Release archives include notices and checksums; matching third-party sources are
 attached to the same release. Desktop bundles are unsigned. Upgrade/uninstall,
 Wayland and long-duration roaming acceptance remain limited as documented.
 
-Desktop releases use the Android VERSION_NAME in version.properties. Run node desktop/frontend/scripts/sync-version.mjs from the repository root before tagging a release. The frontend prebuild also synchronizes the desktop manifests.
+For a desktop-only hotfix, bump the version in `desktop/frontend/package.json`. Run
+`node desktop/frontend/scripts/sync-version.mjs` before tagging. The desktop manifests
+use the higher of that version and Android's VERSION_NAME.

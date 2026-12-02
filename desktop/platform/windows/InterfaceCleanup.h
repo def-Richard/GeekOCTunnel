@@ -5,6 +5,20 @@
 #include <iphlpapi.h>
 
 namespace geekoc::vpn {
+// Alias lookup can outlive the adapter. Only a row in the current interface table
+// can establish which GUID actually owns a name.
+inline DWORD interfaceNameOwner(const wchar_t *name, GUID &owner) {
+    PMIB_IF_TABLE2 table = nullptr;
+    const auto error = GetIfTable2(&table);
+    if (error) return error;
+    owner = {};
+    for (ULONG i = 0; i < table->NumEntries; ++i) {
+        const auto &row = table->Table[i];
+        if (_wcsicmp(row.Alias, name) == 0) { owner = row.InterfaceGuid; break; }
+    }
+    FreeMibTable(table);
+    return NO_ERROR;
+}
 // Query the table: an invalid single-row query is not proof that an adapter disappeared.
 inline DWORD interfaceRemovalStatus(NET_LUID luid) {
         PMIB_IF_TABLE2 table = nullptr;

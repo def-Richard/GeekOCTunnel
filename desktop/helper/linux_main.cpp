@@ -2,6 +2,7 @@
 #include "core/AdapterName.h"
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QFile>
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -82,16 +83,33 @@ int main(int argc,char **argv) {
         bool locked=false;
         for(int i=0;i<400 && !locked;++i) { locked=flock(setupLock.get(),LOCK_EX|LOCK_NB)==0; if(!locked) usleep(50000); }
         check(locked,"network_setup_busy");
+        const auto encoded=name.toUtf8();
+        const auto marker=QByteArray("GeekOCTunnel:")+QByteArray::number(status.st_uid)+':'
+            +QByteArray(reinterpret_cast<const char *>(packet.profileKey),sizeof(packet.profileKey)).toHex();
+        for (unsigned attempt=0;;++attempt) {
+            const auto occupied=if_nametoindex(encoded.constData());
+            if (!occupied) break;
+            QFile alias("/sys/class/net/"+name+"/ifalias");
+            const bool own=alias.open(QIODevice::ReadOnly) && alias.readAll().trimmed()==marker;
+            // Unmarked TUNs include earlier client versions. Allow a short teardown
+            // window, but never attach to or delete an existing interface.
+            const bool tunDevice=QFileInfo::exists("/sys/class/net/"+name+"/tun_flags");
+            if (if_nametoindex(encoded.constData())!=occupied) continue;
+            if (!own && !tunDevice)
+                throw PlatformError("adapter_name_conflict",EADDRINUSE);
+            if (attempt==25) throw PlatformError(own ? "previous_adapter_busy" : "adapter_name_conflict",
+                                                 own ? EALREADY : EADDRINUSE);
+            usleep(200000);
+        }
         rejectConflicts(plan);
-        if(if_nametoindex(name.toUtf8().constData())) throw PlatformError("adapter_name_conflict",EADDRINUSE);
         tun.reset(open("/dev/net/tun",O_RDWR|O_CLOEXEC|O_NONBLOCK)); check(tun.valid(),"tun_open_failed");
         ifreq request{}; request.ifr_flags=IFF_TUN|IFF_NO_PI|IFF_TUN_EXCL;
-        const auto encoded=name.toUtf8(); memcpy(request.ifr_name,encoded.constData(),size_t(encoded.size()));
+        memcpy(request.ifr_name,encoded.constData(),size_t(encoded.size()));
         if(ioctl(tun.get(),TUNSETIFF,&request)<0) throw PlatformError("tun_create_failed",errno==EBUSY ? EADDRINUSE : errno);
         created=true;
         const auto index=if_nametoindex(encoded.constData()); check(index!=0,"interface_not_found"); reply.luid=index;
         run("/usr/sbin/ip",{"address","add",QHostAddress(plan.address).toString()+"/32","dev",name});
-        run("/usr/sbin/ip",{"link","set","dev",name,"mtu",QString::number(plan.mtu),"up"});
+        run("/usr/sbin/ip",{"link","set","dev",name,"alias",QString::fromLatin1(marker),"mtu",QString::number(plan.mtu),"up"});
         for(uint32_t i=0;i<plan.routeCount;++i)
             run("/usr/sbin/ip",{"route","add",QHostAddress(plan.routes[i].network).toString()+"/"+QString::number(plan.routes[i].prefix),"dev",name,"metric","50"});
         if(plan.dnsCount) {

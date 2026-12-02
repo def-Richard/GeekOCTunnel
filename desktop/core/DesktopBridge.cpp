@@ -1,7 +1,5 @@
 #ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <iphlpapi.h>
+#include "platform/windows/InterfaceCleanup.h"
 #elif defined(__linux__)
 #include <net/if.h>
 #endif
@@ -60,8 +58,9 @@ QByteArray handleDesktopRequest(const QString &directory, const QByteArray &byte
                 if (std::any_of(profiles.begin(),profiles.end(),[&](const Profile &p){return candidate.id==p.id && sameAlias(p);})) continue;
                 require(std::count_if(next.begin(),next.end(),sameAlias)==1,"adapter_name_conflict");
 #ifdef _WIN32
-                NET_LUID luid{};
-                require(ConvertInterfaceAliasToLuid(alias.toStdWString().c_str(),&luid)!=NO_ERROR,"adapter_name_conflict");
+                GUID owner{}, none{};
+                require(vpn::interfaceNameOwner(alias.toStdWString().c_str(),owner)==NO_ERROR,"adapter_query_failed");
+                require(IsEqualGUID(owner,none),"adapter_name_conflict");
 #else
                 require(if_nametoindex(alias.toUtf8().constData())==0,"adapter_name_conflict");
 #endif

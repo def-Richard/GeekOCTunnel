@@ -227,7 +227,7 @@ if os.environ.get('LAB_GATEWAY_B'):
     try:
         first=Session();second=Session(second=True);first.connected();second.connected()
         probe('192.0.2.1');probe('198.51.100.1');passed('parallel-tunnels')
-        conflict=Session();conflict.wait(lambda e:e.get('code')=='route_conflict');conflict.stop()
+        conflict=Session();conflict.wait(lambda e:e.get('code')=='previous_adapter_busy');conflict.stop()
         probe('192.0.2.1');probe('198.51.100.1');passed('live-conflict-preserves-tunnels')
         second.stop();probe('192.0.2.1');passed('disconnect-one-preserves-other')
         forms=first.forms;proxy.interrupt();threading.Timer(3,lambda:setattr(proxy,'paused',False)).start()
@@ -238,6 +238,13 @@ if os.environ.get('LAB_GATEWAY_B'):
         udp_enabled.clear();fallback=Session(udp=True);fallback.connected();fallback.wait(lambda e:e.get('code')=='dtls_fallback',30);probe('192.0.2.1');fallback.stop();passed('udp-fallback-to-tcp')
         manual=Session(reconnect=False);manual.connected();proxy.interrupt();manual.wait(lambda e:e.get('cleanupConfirmed'));manual.stop();proxy.paused=False
         assert not any(e.get('state')=='reconnecting' for e in manual.events);passed('automatic-reconnect-disabled')
+        previous=Session();previous.connected()
+        next_session=Session()
+        next_session.wait(lambda e:e.get('event')=='permission')
+        time.sleep(.6)
+        previous.stop()
+        next_session.connected();probe('192.0.2.1');next_session.stop()
+        passed('reopen-during-interface-release')
     finally:
         for session in live:
             if session.core.poll() is None:

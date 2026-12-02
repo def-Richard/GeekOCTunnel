@@ -336,6 +336,46 @@ async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: toki
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(windows,target_os="linux"))]
+    #[test]
+    #[ignore = "runs a real desktop process and VPN connection; provide GEEKOC_REOPEN_TEST_PROFILE"]
+    fn exit_while_connected() {
+        let profile=std::env::var("GEEKOC_REOPEN_TEST_PROFILE").expect("test profile required");
+        let mut context=tauri::generate_context!();
+        context.config_mut().identifier="io.github.def-richard.geekoctunnel.reopen-test".into();
+        context.config_mut().app.windows[0].visible=false;
+        let app=crate::app_builder().any_thread().build(context).unwrap();
+        let code=app.run_return(move |app,event| {
+            if matches!(event,tauri::RunEvent::Ready) {
+                let app=app.clone();
+                let profile=profile.clone();
+                tauri::async_runtime::spawn(async move {
+                    let id="98765432-1234-4567-8abc-0123456789ab".to_owned();
+                    if vpn_start(app.clone(),id,profile.clone()).await.is_err() { app.exit(2);return; }
+                    for _ in 0..300 {
+                        let status={
+                            let state=app.state::<Sessions>();
+                            let views=state.views.lock().unwrap();
+                            views.get(&profile).map(|v|v.tray_row().status)
+                        };
+                        if status==Some(crate::tray_status::Status::Connected) {
+                            println!("CONNECTED_BEFORE_EXIT");
+                            crate::desktop::desktop_close_action(app.clone(),"exit".into(),false).unwrap();
+                            tokio::time::sleep(Duration::from_secs(35)).await;
+                            app.exit(3);
+                            return;
+                        }
+                        if matches!(status,Some(crate::tray_status::Status::Failed|crate::tray_status::Status::CleanupFailed)) {
+                            app.exit(4); return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    app.exit(5);
+                });
+            }
+        });
+        assert_eq!(code,0);
+    }
     #[test]
     fn previous_generation_cleanup_cannot_certify_a_crashed_reconnection() {
         let clean=cleanup_after_event(false,&json!({"event":"state","state":"idle","cleanupConfirmed":true}));

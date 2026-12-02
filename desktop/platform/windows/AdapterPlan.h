@@ -2,6 +2,7 @@
 #include "core/AdapterName.h"
 #include "core/NetworkProtocol.h"
 namespace geekoc::vpn {
+enum class SetupFailure : uint32_t { Other, ForeignName, PreviousAdapter, NamePending, Route };
 struct WindowsPlan {
     Plan network;
     uint8_t profileKey[32]{};

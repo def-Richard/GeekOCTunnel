@@ -106,7 +106,16 @@ fn app_builder() -> tauri::Builder<tauri::Wry> {
                 app.manage(InstanceFile { _file: lock });
             }
             #[cfg(windows)]
-            app.manage(NativeDirectory(runtime::extract(&app.path().app_local_data_dir()?)?));
+            {
+                let legacy = app.path().app_local_data_dir()?;
+                let base = if app.config().identifier == "io.github.def-richard.geekoctunnel.desktop-preview" {
+                    app.path().local_data_dir()?.join("GeekOCTunnel")
+                } else {
+                    legacy.join("GeekOCTunnel")
+                };
+                app.manage(NativeDirectory(runtime::extract(&base, &legacy)?));
+                if let Ok(exe) = std::env::current_exe() { runtime::cleanup_previous(&exe); }
+            }
             desktop::setup(app)
         })
         .on_window_event(desktop::window_event)

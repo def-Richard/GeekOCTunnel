@@ -77,9 +77,19 @@ public:
         Reply response;
         check(transfer(control_.get(), false, &response, sizeof(response), cancelled, 30000), "helper_setup_failed");
         if (response.magic == Magic) adapter_.Value = response.luid;
-        if (response.magic != Magic || response.phase != 1 || response.error)
-            throw WinError(response.error == ERROR_DUP_NAME ? "adapter_name_conflict" :
-                response.error == ERROR_OBJECT_ALREADY_EXISTS ? "route_conflict" : "network_setup_failed", response.error);
+        if (response.magic != Magic || response.phase != 1 || response.error) {
+            const char *reason="network_setup_failed";
+            if (response.magic==Magic && response.error) {
+                switch (static_cast<SetupFailure>(response.reserved)) {
+                case SetupFailure::ForeignName: reason="adapter_name_conflict"; break;
+                case SetupFailure::PreviousAdapter: reason="previous_adapter_busy"; break;
+                case SetupFailure::NamePending: reason="adapter_name_pending"; break;
+                case SetupFailure::Route: reason="route_conflict"; break;
+                default: break;
+                }
+            }
+            throw WinError(reason,response.error);
+        }
         category_ = response.reserved;
         started_ = true;
         return data_.release(); // OpenConnect owns this handle after successful attachment.

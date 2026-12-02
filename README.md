@@ -4,7 +4,7 @@
 
 连接自建或组织提供的 VPN，访问受保护的内网资源。管理常用服务器、同时连接多个网络，并通过连接信息和日志查看地址、DNS、路由与认证状态。
 
-[下载 Windows / Linux](https://github.com/def-Richard/GeekOCTunnel/releases/latest) · [下载 Android](https://github.com/def-Richard/GeekOCTunnel/releases/latest) · [反馈问题](https://github.com/def-Richard/GeekOCTunnel/issues) · [隐私说明](PRIVACY.md)
+[下载 Windows / Ubuntu](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.25) · [下载 Android](https://github.com/def-Richard/GeekOCTunnel/releases/tag/v0.1.24) · [反馈问题](https://github.com/def-Richard/GeekOCTunnel/issues) · [隐私说明](PRIVACY.md)
 
 > 本项目是客户端，不提供 VPN 服务器、账号或订阅服务，也不是 Cisco 官方产品。Android 使用 debug 签名；桌面端安装包未签名。
 
@@ -15,7 +15,7 @@ Windows 客户端支持多个 IPv4 分流连接、IP/路由/DNS 信息、诊断�
 托盘用不同图标区分未连接、正常连接、连接中、部分异常和失败；多连接显示已连通数量，Windows 悬停及托盘菜单可查看各服务器状态，极简模式下仍更新。
 Windows 和 Linux 共用设置与连接界面，重复启动会唤起原窗口；极简模式释放窗口后也可再次启动恢复。Linux 没有可用托盘时保留普通任务栏最小化，避免窗口无法找回。
 Windows 单实例与内存释放已通过真实窗口测试；Ubuntu/Debian 的多连接、重连、DTLS/TCP 和网络清理通过隔离容器验证，Linux 窗口交互使用 Xvfb 验证，尚不等同于实际桌面环境验收。
-详见 [桌面使用与构建](desktop/README.md)、[跨平台验证](doc/DESKTOP_PARITY_RESULTS.md) 和 [Windows 连接验证](doc/DESKTOP_WINDOWS_DIAGNOSTICS.md)。桌面端与 Android 共用版本号和发布页面。
+详见 [桌面使用与构建](desktop/README.md)、[跨平台验证](doc/DESKTOP_PARITY_RESULTS.md) 和 [Windows 连接验证](doc/DESKTOP_WINDOWS_DIAGNOSTICS.md)。
 
 ### 桌面端安装
 

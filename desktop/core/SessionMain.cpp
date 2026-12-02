@@ -366,10 +366,9 @@ struct Session {
                 auto details=networkDetails(plan, serverRouteCount);
                 const auto alias = systemAdapterName(profile);
                 details.insert("adapterName",alias);
+                const auto profileKey = QCryptographicHash::hash(credentialTarget.toUtf8(), QCryptographicHash::Sha256);
 #ifdef _WIN32
                 WindowsPlan request{plan};
-                const auto profileKey = QCryptographicHash::hash(credentialTarget.toUtf8(), QCryptographicHash::Sha256);
-                std::copy(profileKey.begin(), profileKey.end(), request.profileKey);
                 const auto wide = alias.toStdU16String();
                 require(validAdapterName(wide), "invalid_adapter_name");
                 std::copy(wide.begin(),wide.end(),request.alias);
@@ -381,6 +380,7 @@ struct Session {
                 require(!encoded.isEmpty() && encoded.size()<int(sizeof(request.interfaceName)), "invalid_adapter_name");
                 std::copy(encoded.begin(),encoded.end(),request.interfaceName);
 #endif
+                std::copy(profileKey.begin(), profileKey.end(), request.profileKey);
                 details.insert("certificateVerification",ignoreCertificateErrors ? "disabled" : "strict");
                 emit({{"event", "network"}, {"details", details}});
                 reportTransport(false);
