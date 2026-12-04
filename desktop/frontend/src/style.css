@@ -104,7 +104,6 @@ dialog input, dialog select { display: block; width: 100%; border: 1px solid var
 .server-item[data-state="reconnecting"] .server-state { color: var(--color-warning); }
 .network-grid { grid-template-columns: 108px minmax(0,1fr) 70px minmax(0,1fr); gap: 0 var(--space-3); }
 .network-grid dd { font-family: var(--font-mono); }
-#tunnel-dns { grid-column: 2 / -1; }
 .route-details { margin-top: var(--space-3); }
 .route-list { font: 12px/1.8 var(--font-mono); color: var(--color-muted); max-height: 150px; overflow-y: auto; padding: var(--space-2) 0; }
 .log-help, #log-empty { font-size: 11px; margin-bottom: var(--space-2); color: var(--color-muted); }
@@ -126,7 +125,7 @@ dialog input, dialog select { display: block; width: 100%; border: 1px solid var
 #settings-panel legend { font-weight:650; padding-right:12px; }
 #settings-panel select { width:100%; padding:9px; border:1px solid var(--color-line); border-radius:var(--radius-sm); background:var(--color-surface); color:var(--color-ink); }
 #settings-panel .check-label { margin-top:16px; }
-@media(max-width:900px) { .network-grid { grid-template-columns:108px minmax(0,1fr); } #tunnel-dns { grid-column:auto; } }
+@media(max-width:900px) { .network-grid { grid-template-columns:108px minmax(0,1fr); } }
 select:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 3px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-6); }
 .field-error { color: var(--color-danger); font-size: 12px; margin-top: var(--space-3); }
