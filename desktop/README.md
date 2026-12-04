@@ -148,3 +148,9 @@ Wayland and long-duration roaming acceptance remain limited as documented.
 For a desktop-only hotfix, bump the version in `desktop/frontend/package.json`. Run
 `node desktop/frontend/scripts/sync-version.mjs` before tagging. The desktop manifests
 use the higher of that version and Android's VERSION_NAME.
+
+断开后，选择服务器并点“换账号连接”可重新输入用户名、密码和 Group。勾选记住并成功认证后，系统凭据库会保存新登录信息。连接成功后可在连接信息中查看本次登录用户名。
+
+## 许可证
+
+项目原创代码采用 [MIT 许可证](../LICENSE)。随包组件见[第三方声明](../THIRD_PARTY_NOTICES.md)。

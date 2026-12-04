@@ -100,6 +100,7 @@ export function renderConnection() {
     : ui.certificateMode?.() ? '全局忽略校验 · 新连接生效' : '严格校验';
   $('network-state').textContent = !network ? '尚未获取' : c.state==='connected' ? '已应用'
     : c.networkGeneration===c.generation && ['connecting','permission'].includes(c.state) ? '已获取 · 等待应用' : '上次连接快照 · 当前未生效';
+  $('session-username').textContent=c.state==='connected' ? network?.username || '未提供' : '—';
   $('tunnel-address').textContent=network?.address || '—';
   $('tunnel-gateway').textContent=network?.gateway || '—';
   $('tunnel-mtu').textContent=network ? String(network.mtu) : '—';
@@ -121,8 +122,8 @@ async function send(c,action,extra={}) {
   await invoke('vpn_send',{request:{sessionId:c.id,action,...extra}});
 }
 function refreshTimer() {
-  clearInterval(timer); timer=null;
-  if (!visible() || !running().some(c=>['connected','reconnecting'].includes(c.state))) return;
+  if (!visible() || !running().some(c=>['connected','reconnecting'].includes(c.state))) { clearInterval(timer); timer=null; return; }
+  if (timer!==null) return;
   timer=setInterval(()=>{
     const c=connection(ui.selected()?.id || ''); refreshMetrics(c);
     if(c.id && c.state==='connected') send(c,'stats').catch(()=>{});
@@ -173,7 +174,7 @@ function eventFor(c, expectedId, event) {
   if(c.stopping && (['authentication','certificate','permission'].includes(event.event)
     || event.event==='state' && !['disconnecting','idle','failed'].includes(event.state))) return;
   if(event.event==='state') {
-    const previous=c.state; c.state=event.state;
+    const previous=c.state; c.state=event.state==='idle' && c.id ? 'disconnecting' : event.state;
     if(c.connectedAt && c.state!=='connected') { c.duration=Date.now()-c.connectedAt; c.connectedAt=0; }
     if(c.state==='connected') {
       c.error=null; c.connectedAt=Date.parse(event.timestamp)||Date.now(); c.duration=0; c.received=0; c.sent=0; dismissChallenge(c);
@@ -196,6 +197,7 @@ function eventFor(c, expectedId, event) {
   } else if(event.event==='log') {
     const level=['info','success','warning','error'].includes(event.level) ? event.level : 'info';
     logCode(c,event.code,level,event);
+    return;
   } else if(event.event==='authentication' || event.event==='certificate') {
     dismissChallenge(c); c.challenge=event;
     logCode(c,event.event==='certificate' ? event.reason || 'certificate_invalid' : event.rejected ? 'authentication_rejected' : 'authentication_waiting',event.event==='certificate' || event.rejected ? 'warning':'info',event);
@@ -216,10 +218,10 @@ function eventFor(c, expectedId, event) {
   }
   redraw();
 }
-export async function connectSelected() {
+export async function connectSelected(promptLogin=false) {
   const profile=ui.selected(); if(!profile) return;
   const c=connection(profile.id);
-  if(c.id) { await disconnect(c); return; }
+  if(c.id) { if(!promptLogin) await disconnect(c); return; }
   await ready;
   if(c.id || c.state==='failed') return;
   if(running().length>=8) { fail(c,'session_limit'); redraw(); return; }
@@ -227,7 +229,7 @@ export async function connectSelected() {
     remember:false,received:null,sent:null,connectedAt:0,duration:0,stopping:false});
   logCode(c,'connect_requested'); redraw();
   const id=c.id;
-  try { await invoke('vpn_start',{sessionId:id,profileId:profile.id}); }
+  try { await invoke('vpn_start',{sessionId:id,profileId:profile.id,promptLogin}); }
   catch(error) { if(c.id===id) { c.id=''; c.state='idle'; fail(c,error); redraw(); } }
 }
 async function disconnect(c, reason='user_disconnect') {

@@ -177,7 +177,7 @@ fn uuid(value: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn vpn_start(app: tauri::AppHandle, session_id: String, profile_id: String) -> Result<(), String> {
+pub async fn vpn_start(app: tauri::AppHandle, session_id: String, profile_id: String, prompt_login: Option<bool>) -> Result<(), String> {
     if !uuid(&session_id) || profile_id.is_empty() || profile_id.len() > 128 { return Err("invalid_request".into()); }
     let path = crate::native_directory(&app)?.join(
         if cfg!(windows) { "geekoctunnel-core.exe" } else { "geekoctunnel-core" });
@@ -201,7 +201,7 @@ pub async fn vpn_start(app: tauri::AppHandle, session_id: String, profile_id: St
     drop(active);
     crate::tray_status::refresh(&app);
     let policy=crate::desktop::settings(&app);
-    tauri::async_runtime::spawn(run(app, session_id, profile_id, child, receiver, policy));
+    tauri::async_runtime::spawn(run(app, session_id, profile_id, child, receiver, policy, prompt_login.unwrap_or(false)));
     Ok(())
 }
 
@@ -247,7 +247,7 @@ fn cleanup_after_event(previous: bool, event: &Value) -> bool {
 }
 
 async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: tokio::process::Child,
-    mut commands: mpsc::Receiver<Value>, policy: crate::desktop::Settings) {
+    mut commands: mpsc::Receiver<Value>, policy: crate::desktop::Settings, prompt_login: bool) {
     let mut clean = false;
     let mut sequence = 0_u64;
     let mut generation = 1_u64;
@@ -257,7 +257,7 @@ async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: toki
         let mut input = child.stdin.take().ok_or("session_start_failed")?;
         let mut output = BufReader::new(child.stdout.take().ok_or("session_start_failed")?);
         let start = json!({"schemaVersion":1,"sessionId":id,"profileId":profile,
-            "autoReconnect":policy.auto_reconnect,"ignoreCertificateErrors":policy.ignore_certificate_errors}).to_string() + "\n";
+            "promptLogin":prompt_login,"autoReconnect":policy.auto_reconnect,"ignoreCertificateErrors":policy.ignore_certificate_errors}).to_string() + "\n";
         input.write_all(start.as_bytes()).await.map_err(|_| "session_start_failed")?;
         let mut stop_deadline: Option<tokio::time::Instant> = None;
         // Keep the read future alive across command arrivals: read_until is not cancellation safe.
@@ -351,7 +351,7 @@ mod tests {
                 let profile=profile.clone();
                 tauri::async_runtime::spawn(async move {
                     let id="98765432-1234-4567-8abc-0123456789ab".to_owned();
-                    if vpn_start(app.clone(),id,profile.clone()).await.is_err() { app.exit(2);return; }
+                    if vpn_start(app.clone(),id,profile.clone(),None).await.is_err() { app.exit(2);return; }
                     for _ in 0..300 {
                         let status={
                             let state=app.state::<Sessions>();

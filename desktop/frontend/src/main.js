@@ -29,7 +29,7 @@ document.querySelector('#app').innerHTML = `
       <div class="connect-area">
         <div class="power-emblem" aria-hidden="true"><i data-lucide="power"></i></div>
         <div class="connect-copy"><h2 id="selected-name">添加第一个服务器</h2><p id="selected-address" class="address">准备好服务器地址，即可保存配置。</p>
-          <div class="connect-actions"><button id="connect" class="primary" disabled><i data-lucide="power"></i><span>连接</span></button><button id="edit" class="ghost"><i data-lucide="plus"></i><span>添加服务器</span></button></div>
+          <div class="connect-actions"><button id="connect" class="primary" disabled><i data-lucide="power"></i><span>连接</span></button><button id="other-account" class="ghost">换账号连接</button><button id="edit" class="ghost"><i data-lucide="plus"></i><span>添加服务器</span></button></div>
         </div>
       </div>
       <div class="connection-notice"><i data-lucide="info"></i><span>IPv4 分流 · 可同时连接多个服务器；路由冲突时会拒绝新连接。</span></div>
@@ -41,7 +41,7 @@ document.querySelector('#app').innerHTML = `
     </section>
     <section class="network-panel" aria-labelledby="network-title">
       <div class="detail-heading"><h2 id="network-title">连接信息</h2><span id="network-state" class="muted">尚未获取</span></div>
-      <dl class="network-grid"><dt>隧道 IPv4</dt><dd id="tunnel-address">—</dd><dt>VPN 网关 IP</dt><dd id="tunnel-gateway">—</dd><dt>传输方式</dt><dd id="tunnel-transport">—</dd><dt>MTU</dt><dd id="tunnel-mtu">—</dd><dt>网卡名称</dt><dd id="adapter-name">—</dd><dt data-windows>网络类别</dt><dd data-windows id="adapter-category">—</dd><dt>下发 DNS</dt><dd id="tunnel-dns">连接后显示是否下发 DNS。</dd></dl>
+      <dl class="network-grid"><dt>登录用户名</dt><dd id="session-username">—</dd><dt>隧道 IPv4</dt><dd id="tunnel-address">—</dd><dt>VPN 网关 IP</dt><dd id="tunnel-gateway">—</dd><dt>传输方式</dt><dd id="tunnel-transport">—</dd><dt>MTU</dt><dd id="tunnel-mtu">—</dd><dt>网卡名称</dt><dd id="adapter-name">—</dd><dt data-windows>网络类别</dt><dd data-windows id="adapter-category">—</dd><dt>下发 DNS</dt><dd id="tunnel-dns">连接后显示是否下发 DNS。</dd></dl>
       <details class="route-details" open><summary>隧道路由 <span id="route-count">0</span></summary><div id="tunnel-routes" class="route-list">连接后显示路由网段。</div></details>
     </section>
     <section class="log-panel" aria-labelledby="log-title">
@@ -216,6 +216,7 @@ function render() {
   $('detail-address').textContent = profile ? `https://${profile.server}` : '尚未选择';
   $('connect').disabled = busy || !ready || !profile || ['disconnecting', 'failed'].includes(current.state);
   $('connect').querySelector('span').textContent = current.id ? (current.state === 'connected' ? '断开连接' : '取消连接') : '连接';
+  $('other-account').disabled = $('connect').disabled || !!current.id;
   $('remove').disabled = busy || !ready || !profile || !!current.id;
   $('export').disabled = busy || !ready || !profiles.length;
   $('add').disabled = busy || !ready;
@@ -307,6 +308,7 @@ $('remove').onclick = async () => {
   catch (error) { setError(error); }
   finally { busy = false; render(); }
 };
+$('other-account').onclick = () => connectSelected(true);
 $('connect').onclick = () => { if (!busy) connectSelected(); };
 $('import').onclick = () => { $('import-file').value = ''; $('import-file').click(); };
 $('import-file').onchange = async () => {

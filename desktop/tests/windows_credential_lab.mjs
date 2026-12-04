@@ -13,7 +13,7 @@ const credentials=JSON.parse(readFileSync(process.env.LAB_CREDENTIAL_FILE,'utf8'
 const target='GeekOCTunnel/verification-windows/'+createHash('sha256').update(server).digest('hex');
 const clear=()=>execFileSync('cmdkey.exe',['/delete:'+target],{stdio:'ignore',windowsHide:true});
 let saved=false;
-async function login(reuse) {
+async function login(reuse, promptLogin=false) {
   const sessionId=randomUUID();
   const arguments_=['--test-server',server,'--ca-file',process.env.LAB_CA_FILE];
   const child=spawn(process.env.GEEKOC_LAUNCHER || process.env.GEEKOC_CORE,process.env.GEEKOC_LAUNCHER ? [process.env.GEEKOC_CORE,...arguments_] : arguments_,{windowsHide:true,stdio:['pipe','pipe','ignore']});
@@ -42,7 +42,7 @@ async function login(reuse) {
       if(event.event==='certificate'||event.event==='permission') throw new Error('fixture unexpectedly reached certificate or elevation');
     } catch(error) {failure=error.message;send({action:'stop'});}
   });
-  send({schemaVersion:1,autoReconnect:false});
+  send({schemaVersion:1,autoReconnect:false,promptLogin});
   try {
     await ended;
     console.log(JSON.stringify({phase:reuse?'reuse':'save',events:events.map(({event,state,code,saved})=>({event,state,code,saved}))}));
@@ -59,5 +59,5 @@ async function login(reuse) {
   } finally {clearTimeout(timeout);if(child.exitCode===null)child.kill();}
 }
 // Only this fixed synthetic profile/loopback endpoint is touched; real profiles are never loaded.
-try {try{clear();}catch{}await login(false);await login(true);await login(true);}
+try {try{clear();}catch{}await login(false);await login(true);await login(false,true);await login(true);}
 finally {if(saved)clear();}

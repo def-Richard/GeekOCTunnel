@@ -4,7 +4,7 @@
 
 连接自建或组织提供的 VPN，访问受保护的内网资源。管理常用服务器、同时连接多个网络，并通过连接信息和日志查看地址、DNS、路由与认证状态。
 
-[下载 Windows / Ubuntu](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.25) · [下载 Android](https://github.com/def-Richard/GeekOCTunnel/releases/tag/v0.1.24) · [反馈问题](https://github.com/def-Richard/GeekOCTunnel/issues) · [隐私说明](PRIVACY.md)
+[MIT 许可证](LICENSE) · [下载 Windows / Ubuntu](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.26) · [下载 Android](https://github.com/def-Richard/GeekOCTunnel/releases/tag/v0.1.24) · [反馈问题](https://github.com/def-Richard/GeekOCTunnel/issues) · [隐私说明](PRIVACY.md)
 
 > 本项目是客户端，不提供 VPN 服务器、账号或订阅服务，也不是 Cisco 官方产品。Android 使用 debug 签名；桌面端安装包未签名。
 
@@ -142,4 +142,4 @@ scripts/               APK 发布、原生库构建和校验脚本
 
 感谢 [OpenConnect](https://www.infradead.org/openconnect/) 及其依赖项目。第三方软件继续遵循各自许可证，组件清单、许可证和源码获取方式见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-本仓库目前未为项目原创代码指定额外的开源许可证；公开源码不等于授予任意再分发或商业使用许可。第三方代码的既有许可不受此说明影响。
+GeekOCTunnel 原创代码采用 [MIT 许可证](LICENSE)。第三方组件保留各自的许可证。

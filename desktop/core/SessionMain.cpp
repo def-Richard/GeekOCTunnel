@@ -77,6 +77,7 @@ struct Session {
     CommandSocket command = InvalidCommand;
     QJsonObject response;
     QString challenge, id, credentialTarget;
+    QString loginUsername;
     QJsonObject pendingCredentials;
     QJsonObject cachedCredentials;
     QJsonObject groupTransitionValues, pendingChoices;
@@ -162,7 +163,7 @@ struct Session {
         try {
             if (s.stopping) return OC_FORM_RESULT_CANCELLED;
             const bool rejected = authenticationRejected(form->error, form->message);
-            if (rejected) { s.cachedCredentials = {}; s.pendingCredentials = {}; s.groupTransitionValues = {}; s.pendingChoices = {}; s.failureCode = "authentication_rejected"; }
+            if (rejected) { s.loginUsername.clear(); s.cachedCredentials = {}; s.pendingCredentials = {}; s.groupTransitionValues = {}; s.pendingChoices = {}; s.failureCode = "authentication_rejected"; }
             QJsonArray fields; int count = 0;
             for (auto *opt = form->opts; opt; opt = opt->next) {
                 if ((opt->flags & OC_FORM_OPT_IGNORE) || opt->type == OC_FORM_OPT_HIDDEN) continue;
@@ -214,6 +215,8 @@ struct Session {
                 require(values.value(name).isString(), "invalid_authentication_reply");
                 auto value = values.value(name).toString().toUtf8();
                 require(value.size() <= 1024 && !value.contains('\0'), "invalid_authentication_reply");
+                if (opt->type == OC_FORM_OPT_TEXT && (name == "username" || name == "user"))
+                    s.loginUsername = QString::fromUtf8(value);
                 if (opt->type == OC_FORM_OPT_SELECT) {
                     auto *select = reinterpret_cast<oc_form_opt_select *>(opt); bool found = false;
                     for (int i = 0; i < select->nr_choices; ++i) if (value == select->choices[i]->name) {
@@ -344,7 +347,7 @@ struct Session {
         std::thread reader([&] { input(); });
         bool clean = true; unsigned retries = 0; std::string outcome;
         while (!stopping) {
-            failureCode.clear(); outcome.clear(); int platformError = 0;
+            loginUsername.clear(); failureCode.clear(); outcome.clear(); int platformError = 0;
             try {
                 emit({{"event", "state"}, {"state", "preparing"}, {"profileName", profile.name}}); createVpn(profile, ca);
                 require(!stopping, "cancelled");
@@ -381,6 +384,7 @@ struct Session {
                 std::copy(encoded.begin(),encoded.end(),request.interfaceName);
 #endif
                 std::copy(profileKey.begin(), profileKey.end(), request.profileKey);
+                details.insert("username",loginUsername);
                 details.insert("certificateVerification",ignoreCertificateErrors ? "disabled" : "strict");
                 emit({{"event", "network"}, {"details", details}});
                 reportTransport(false);
@@ -408,7 +412,7 @@ struct Session {
               catch (const std::exception &error) { outcome = error.what(); }
             if (!stopping && !outcome.empty() && outcome != "cancelled")
                 emit({{"event", "error"}, {"code", QString::fromStdString(outcome)}, {"platformError", platformError}, {"retryable", retryableFailure(outcome)}});
-            state("disconnecting"); clean = helper.stop(); freeVpn();
+            state("disconnecting"); helper.requestStop(); freeVpn(); clean = helper.stop();
             if (!clean) { emit({{"event", "error"}, {"code", "network_cleanup_unconfirmed"}, {"retryable", false}}); break; }
             if (stopping || !autoReconnect || !retryableFailure(outcome)) break;
             const auto delay = reconnectDelay(retries++);
@@ -456,6 +460,7 @@ int main(int argc, char **argv) {
             require(!start.contains(key) || start.value(key).isBool(), "invalid_start");
         if (parser.isSet("test-server")) profile.enableUdp = start.value("testEnableUdp").toBool(false);
         Session session; session.id = id;
+        session.credentialAttempted = start.value("promptLogin").toBool(false);
         session.autoReconnect = start.value("autoReconnect").toBool(true);
         session.ignoreCertificateErrors = start.value("ignoreCertificateErrors").toBool(false);
         return session.run(profile, parser.value("ca-file"));
