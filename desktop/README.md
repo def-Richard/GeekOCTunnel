@@ -1,12 +1,12 @@
 # GeekOCTunnel Desktop
 
 A desktop OpenConnect client for ocserv and AnyConnect-compatible gateways. The
-Tauri 2 interface manages server profiles, authentication and connection status.
+MyGo (macOS Intel) and Tauri 2 (Windows/Linux) interfaces manage server profiles, authentication and connection status.
 A shared C++ core handles the VPN protocol; a separately authorized helper
 configures the operating system's temporary tunnel interface.
 
 **Desktop: IPv4 split tunnels, up to eight independent servers.** Download the
-[Windows/Linux release](https://github.com/def-Richard/GeekOCTunnel/releases/latest).
+[Windows/Linux release](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.26).
 See the [Windows validation report](../doc/DESKTOP_WINDOWS_DIAGNOSTICS.md) for measured
 results and the [roadmap](../doc/NEXT_CROSS_PLATFORM_PLAN.md) for later work.
 
@@ -64,7 +64,7 @@ results and the [roadmap](../doc/NEXT_CROSS_PLATFORM_PLAN.md) for later work.
 | --- | --- | --- |
 | Windows x64 | Windows 10 1903+ / 11, WebView2, MSVC runtime, administrator consent | Signed Wintun DLL, private named pipes, Windows IP/DNS APIs |
 | Ubuntu 24.04 / Debian 12 x64 | Qt 6, GTK 3, WebKitGTK 4.1, Chinese fonts, accessibility service, Polkit agent, iproute2, active systemd-resolved | Nonpersistent TUN, peer-checked Unix socket, Polkit helper, per-link resolved settings |
-| macOS | Planned | Not built or validated |
+| macOS Intel | MyGo / Rust | Intel package with a socket-activated launch daemon |
 
 Run the GUI and core as an ordinary user. Linux installation must be root-owned;
 the helper rejects writable installation paths and verifies the calling process
@@ -154,3 +154,7 @@ use the higher of that version and Android's VERSION_NAME.
 ## 许可证
 
 项目原创代码采用 [MIT 许可证](../LICENSE)。随包组件见[第三方声明](../THIRD_PARTY_NOTICES.md)。
+
+## macOS Intel package
+
+On Intel macOS, run `desktop/Build-macOS.sh` with CMake, Node/npm, Go and Rust on `PATH`. Set `SDK_PREFIX` to the Qt 6 and dependency prefix, `OPENCONNECT_INCLUDE_DIR` to the OpenConnect headers and `OPENCONNECT_RUNTIME` to the Intel OpenConnect 9.12 dylib built with `dependencies/openconnect-nonblocking-tls.patch`. The package version comes from `desktop/macos/VERSION`. The script runs the desktop and frontend tests and writes the versioned installer to `build/macos-intel`.
