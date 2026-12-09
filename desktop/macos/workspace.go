@@ -1,0 +1,443 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+)
+
+type profile struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Server   string `json:"server"`
+	UDP      bool   `json:"enableUdp"`
+	Adapter  string `json:"adapterName,omitempty"`
+	Category string `json:"networkCategory,omitempty"`
+	Ignore   bool   `json:"ignoreCertificateErrors"`
+}
+type document struct {
+	Schema   int       `json:"schemaVersion"`
+	Profiles []profile `json:"profiles"`
+}
+type preferences struct {
+	AutoReconnect           bool
+	IgnoreCertificateErrors bool
+}
+type network struct {
+	Address, Gateway, Transport, AdapterName, Username, CertificateVerification string
+	MTU                                                                         int
+	DNS                                                                         []string
+	Routes                                                                      []struct{ Destination, Source string }
+}
+type field struct {
+	Name, Label, Type string
+	Secret            bool
+	Choices           []struct{ Label, Value string }
+	Input             string
+}
+
+// MyGo selects strings. Disambiguate repeated display names while retaining the gateway values.
+func (f *field) choiceLabels() []string {
+	labels := make([]string, len(f.Choices))
+	seen := make(map[string]bool)
+	duplicate := false
+	for i, choice := range f.Choices {
+		label := choice.Label
+		if label == "" {
+			label = choice.Value
+		}
+		duplicate = duplicate || seen[label]
+		seen[label] = true
+		labels[i] = label
+	}
+	if duplicate {
+		for i, label := range labels {
+			labels[i] = fmt.Sprintf("%d. %s", i+1, label)
+		}
+	}
+	return labels
+}
+
+type event struct {
+	Event, State, SessionID, Code, Error, ChallengeID, Fingerprint, Reason, Message, Transport string
+	Fields                                                                                     []field
+	Details                                                                                    network
+	CleanupConfirmed, Rejected, Saved                                                          bool
+	Received, Sent                                                                             uint64
+	RetryInSeconds                                                                             int
+}
+type envelope struct {
+	ProfileID string
+	Event     event
+}
+type sessionView struct {
+	id, state, problem string
+	net                network
+	challenge          *event
+	remember, stopping bool
+	received, sent     uint64
+	started            time.Time
+	elapsed            time.Duration
+	logs               []string
+}
+type workspace struct {
+	backend                          *Desktop
+	window                           *mygo.Window
+	profiles                         []profile
+	selected, revision, page, notice string
+	form                             profile
+	editing                          bool
+	sessions                         map[string]*sessionView
+	prefs, draft                     preferences
+	configFile                       string
+	stats                            *time.Timer
+}
+
+func newWorkspace(d *Desktop) *workspace {
+	a := &workspace{backend: d, sessions: map[string]*sessionView{}, prefs: preferences{AutoReconnect: true}}
+	if dir, err := os.UserConfigDir(); err == nil {
+		a.configFile = filepath.Join(dir, "GeekOCTunnel", "native-settings.json")
+		if data, err := os.ReadFile(a.configFile); err == nil {
+			var p = preferences{AutoReconnect: true}
+			if json.Unmarshal(data, &p) == nil {
+				a.prefs = p
+			}
+		}
+	}
+	return a
+}
+func uuid() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&15 | 64
+	b[8] = b[8]&63 | 128
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+func (a *workspace) current() *profile {
+	for i := range a.profiles {
+		if a.profiles[i].ID == a.selected {
+			return &a.profiles[i]
+		}
+	}
+	return nil
+}
+func (a *workspace) session(id string) *sessionView {
+	if a.sessions[id] == nil {
+		a.sessions[id] = &sessionView{state: "idle"}
+	}
+	return a.sessions[id]
+}
+func (a *workspace) request(op string, doc any) error {
+	req := map[string]any{"schemaVersion": 1, "requestId": uuid(), "operation": op}
+	if doc != nil {
+		req["document"] = doc
+		req["revision"] = a.revision
+	}
+	data, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	raw, err := a.backend.Profiles(string(data))
+	if err != nil {
+		return err
+	}
+	var r struct {
+		OK              bool
+		Document        document
+		Revision, Error string
+	}
+	if err = json.Unmarshal([]byte(raw), &r); err != nil {
+		return err
+	}
+	if !r.OK {
+		return errors.New(r.Error)
+	}
+	a.profiles = r.Document.Profiles
+	a.revision = r.Revision
+	if a.current() == nil {
+		a.selected = ""
+		if len(a.profiles) > 0 {
+			a.selected = a.profiles[0].ID
+		}
+	}
+	return nil
+}
+func (a *workspace) report(err error) bool {
+	if err != nil {
+		a.notice = explain(err.Error())
+		return false
+	}
+	a.notice = ""
+	return true
+}
+func (a *workspace) reload() { a.report(a.request("snapshot", nil)) }
+func (a *workspace) saveProfile() {
+	next := append([]profile{}, a.profiles...)
+	if a.editing {
+		for i, p := range next {
+			if p.ID == a.form.ID {
+				next[i] = a.form
+			}
+		}
+	} else {
+		next = append(next, a.form)
+	}
+	if a.report(a.request("replace", document{1, next})) {
+		a.selected = a.form.ID
+		a.page = ""
+	}
+}
+func (a *workspace) remove() {
+	next := slices.DeleteFunc(append([]profile{}, a.profiles...), func(p profile) bool { return p.ID == a.selected })
+	if a.report(a.request("replace", document{1, next})) {
+		a.page = ""
+	}
+}
+func (a *workspace) importFile() {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.window, Title: "导入服务器配置"})
+	if !a.report(err) || len(paths) == 0 {
+		return
+	}
+	f, err := os.Open(paths[0])
+	if !a.report(err) {
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 256*1024+1))
+	if !a.report(err) {
+		return
+	}
+	if len(data) > 256*1024 {
+		a.report(errors.New("config_too_large"))
+		return
+	}
+	if !json.Valid(data) {
+		a.report(errors.New("invalid_json"))
+		return
+	}
+	if a.report(a.request("replace", json.RawMessage(data))) {
+		a.page = ""
+	}
+}
+func (a *workspace) saveSettings() {
+	data, err := json.Marshal(a.draft)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(a.configFile), 0700)
+	}
+	if err == nil {
+		var f *os.File
+		f, err = os.CreateTemp(filepath.Dir(a.configFile), ".settings-*")
+		if err == nil {
+			defer os.Remove(f.Name())
+			_, err = f.Write(data)
+			closeErr := f.Close()
+			if err == nil {
+				err = closeErr
+			}
+			if err == nil {
+				err = os.Rename(f.Name(), a.configFile)
+			}
+		}
+	}
+	if a.report(err) {
+		a.prefs = a.draft
+		a.page = ""
+	}
+}
+func (a *workspace) connect(prompt bool) {
+	p := a.current()
+	if p == nil {
+		return
+	}
+	id := uuid()
+	s := a.session(p.ID)
+	if s.id != "" || s.state == "failed" {
+		return
+	}
+	if a.report(a.backend.Start(id, p.ID, prompt, a.prefs.AutoReconnect, a.prefs.IgnoreCertificateErrors)) {
+		*s = sessionView{id: id, state: "preparing", logs: s.logs}
+	}
+}
+func (a *workspace) send(s *sessionView, action string, body map[string]any) bool {
+	if body == nil {
+		body = map[string]any{}
+	}
+	body["sessionId"] = s.id
+	body["action"] = action
+	data, err := json.Marshal(body)
+	if err == nil {
+		err = a.backend.Send(string(data))
+	}
+	return a.report(err)
+}
+func (a *workspace) stop(s *sessionView) {
+	if s.id != "" && !s.stopping && a.send(s, "stop", nil) {
+		s.stopping = true
+		s.state = "disconnecting"
+		s.challenge = nil
+	}
+}
+func (a *workspace) armStats() {
+	if a.window == nil || a.stats != nil || a.window.IsMinimized() {
+		return
+	}
+	s := a.session(a.selected)
+	if s.state != "connected" {
+		return
+	}
+	a.stats = time.AfterFunc(2*time.Second, func() {
+		a.window.Update(func() {
+			a.stats = nil
+			if s == a.session(a.selected) && s.state == "connected" && !a.window.IsMinimized() {
+				a.send(s, "stats", nil)
+			}
+			a.armStats()
+		})
+	})
+}
+func (s *sessionView) log(text string) {
+	if text == "" {
+		return
+	}
+	if len(s.logs) >= 200 {
+		s.logs = s.logs[1:]
+	}
+	s.logs = append(s.logs, time.Now().Format("15:04:05")+"   "+text)
+}
+func (a *workspace) receive(m envelope) {
+	s := a.sessions[m.ProfileID]
+	e := m.Event
+	if s == nil || s.id == "" || s.id != e.SessionID {
+		return
+	}
+	switch e.Event {
+	case "state":
+		if s.stopping && e.State != "idle" && e.State != "failed" && e.State != "disconnecting" {
+			return
+		}
+		s.state = e.State
+		if e.State == "connected" {
+			s.started = time.Now()
+			s.problem = ""
+			s.challenge = nil
+		}
+		if e.State != "connected" && !s.started.IsZero() {
+			s.elapsed = time.Since(s.started)
+			s.started = time.Time{}
+		}
+		if e.State == "disconnecting" || e.State == "reconnecting" {
+			s.challenge = nil
+		}
+		s.log(explain(e.State))
+	case "permission":
+		if !s.stopping {
+			s.state = "permission"
+		}
+	case "network":
+		s.net = e.Details
+	case "adapter":
+		transport := s.net.Transport
+		s.net = e.Details
+		if transport != "" {
+			s.net.Transport = transport
+		}
+	case "transport":
+		s.net.Transport = e.Transport
+	case "statistics":
+		s.received = e.Received
+		s.sent = e.Sent
+	case "authentication", "certificate":
+		if !s.stopping {
+			s.challenge = &e
+			for i := range e.Fields {
+				if len(e.Fields[i].Choices) > 0 {
+					e.Fields[i].Input = e.Fields[i].choiceLabels()[0]
+				}
+			}
+			if a.session(a.selected).challenge == nil {
+				a.selected = m.ProfileID
+			}
+			s.log(explain(e.Event))
+		}
+	case "log":
+		s.log(explain(e.Code))
+	case "error":
+		s.problem = explain(e.Code)
+		s.log(s.problem)
+	case "credential":
+		if e.Saved {
+			s.log("登录信息已保存至钥匙串")
+		} else {
+			s.log("钥匙串保存失败")
+		}
+	case "ended":
+		s.challenge = nil
+		s.stopping = false
+		s.id = ""
+		s.state = "idle"
+		if !e.CleanupConfirmed {
+			s.state = "failed"
+		}
+		if e.Error != "" {
+			s.problem = explain(e.Error)
+		}
+		s.log(explain(s.state))
+	}
+	a.armStats()
+}
+func (a *workspace) reply(s *sessionView, accept bool) {
+	e := s.challenge
+	if e == nil {
+		return
+	}
+	body := map[string]any{"challengeId": e.ChallengeID}
+	if e.Event == "certificate" {
+		body["accept"] = accept
+		body["fingerprint"] = e.Fingerprint
+	} else {
+		body["cancel"] = !accept
+		values := map[string]string{}
+		for _, f := range e.Fields {
+			v := f.Input
+			if f.Type == "select" {
+				for i, label := range f.choiceLabels() {
+					if label == v {
+						v = f.Choices[i].Value
+						break
+					}
+				}
+			}
+			if accept && v == "" {
+				a.notice = "请填写全部登录字段"
+				return
+			}
+			values[f.Name] = v
+		}
+		body["values"] = values
+		body["remember"] = s.remember
+	}
+	if a.send(s, "reply", body) {
+		s.challenge = nil
+		for _, p := range a.profiles {
+			if a.session(p.ID).challenge != nil {
+				a.selected = p.ID
+				break
+			}
+		}
+	}
+}
+func explain(code string) string {
+	if s := messages[code]; s != "" {
+		return s
+	}
+	return strings.ReplaceAll(code, "_", " ")
+}

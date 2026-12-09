@@ -16,7 +16,6 @@ libs = contents / 'Frameworks'
 resources = contents / 'Resources'
 for directory in (binaries, libs, resources):
     directory.mkdir(parents=True, exist_ok=True)
-shutil.copytree(desktop / 'frontend/dist', resources / 'web', dirs_exist_ok=True)
 version = (desktop / 'macos/VERSION').read_text().strip()
 with (contents / 'Info.plist').open('wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='io.github.def-richard.geekoctunnel.macos',

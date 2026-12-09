@@ -18,8 +18,6 @@ def collect(resources, desktop, sdk, openconnect, libraries):
     shutil.copyfile(desktop.parent / 'THIRD_PARTY_NOTICES.md', notices / 'THIRD_PARTY_NOTICES.md')
     shutil.copyfile(desktop.parent / 'LICENSE', notices / 'GeekOCTunnel-LICENSE')
     copy_licenses(openconnect.resolve().parent.parent, notices / 'OpenConnect')
-    copy_licenses(desktop / 'frontend/node_modules/lucide', notices / 'lucide')
-    copy_licenses(desktop / 'frontend/node_modules/@tauri-apps/api', notices / 'tauri-api')
     go = subprocess.check_output(['go', 'list', '-m', '-f', '{{if not .Main}}{{.Dir}}{{end}}', 'all'],
                                  cwd=desktop / 'macos', text=True)
     for directory in go.splitlines():
