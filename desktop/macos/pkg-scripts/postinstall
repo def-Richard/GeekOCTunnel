@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+[ "$3" = / ] || exit 0
+service=io.github.def-richard.geekoctunnel.helper
+if /bin/launchctl print "system/$service" >/dev/null 2>&1; then
+    /bin/launchctl bootout "system/$service"
+fi
+/bin/launchctl bootstrap system "/Library/LaunchDaemons/$service.plist"

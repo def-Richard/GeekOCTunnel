@@ -1,4 +1,4 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke, mac, isDesktop, uuid } from './runtime';
 import { connection, running, stateNames, connectSelected, renderConnection, setupSessions } from './sessions';
 import { createIcons, Shield, Server, Plus, Download, Upload, LockKeyhole, ChevronRight, Power, Pencil, Trash2, ArrowDown, ArrowUp, Clock3, Info, RefreshCw, Settings2 } from 'lucide';
 import './style.css';
@@ -97,7 +97,12 @@ function paintIcons() { createIcons({ icons, attrs: { 'aria-hidden': 'true' } })
 const $ = (id) => document.getElementById(id);
 let profiles = [], revision = '', selectedId = '', editingId = null, busy = false, ready = false;
 let globalError = null;
-const native = isTauri();
+const native = isDesktop();
+if (mac) {
+  $('profile-adapter').parentElement.hidden = true;
+  $('settings-close').closest('fieldset').hidden = true;
+  $('close-behavior').closest('label').hidden = true;
+}
 const windows = navigator.userAgent.includes('Windows');
 for (const element of document.querySelectorAll('[data-windows]')) element.hidden = !windows;
 const defaultAlias = name => ('GeekOC-' + name.trim().replace(/[^A-Za-z0-9\u3400-\u9fff _-]/g,'-')).slice(0,48).trimEnd();
@@ -115,6 +120,7 @@ function previewAdapter() {
 }
 const selected = () => profiles.find(p => p.id === selectedId);
 const messages = {
+  mac_helper_missing: '请先运行 Mac 安装包以安装网络组件，然后重新连接。',
   invalid_server: '请输入有效的 HTTPS 域名或 IP，可带端口；不能包含账号、路径或查询参数。',
   invalid_profile_name: '请填写有效的服务器名称（1–128 个字符）。',
   unsupported_schema: '配置版本不兼容，原文件已保留。',
@@ -187,7 +193,7 @@ function displayError(error) { const value=error || globalError; $('error').hidd
 function setError(error) { globalError=error; displayError(error); }
 async function request(operation, extra = {}) {
   if (!native) throw 'browser_preview';
-  const result = await invoke('desktop_request', { request: { schemaVersion: 1, requestId: crypto.randomUUID(), operation, ...extra } });
+  const result = await invoke('desktop_request', { request: { schemaVersion: 1, requestId: uuid(), operation, ...extra } });
   if (!result.ok) throw result.error;
   return result;
 }
@@ -285,7 +291,7 @@ $('profile-form').onsubmit = async event => {
   event.preventDefault();
   if (busy || (editingId && connection(editingId).id)) return;
   busy = true; $('save').disabled = true; $('cancel-edit').disabled = true; render();
-  const id = editingId || crypto.randomUUID();
+  const id = editingId || uuid();
   const profile = { id, name: $('profile-name').value.trim(), server: $('profile-server').value.trim(), ignoreCertificateErrors: false, enableUdp:$('profile-udp').checked };
   const previous = profiles.find(p=>p.id===editingId);
   const alias = $('profile-adapter').value.trim();
@@ -326,6 +332,7 @@ $('import-file').onchange = async () => {
 };
 $('export').onclick = async () => {
   if (busy || !await showNotice('导出服务器配置', '导出文件包含服务器名称和地址，可能暴露组织网络信息。请仅分享给可信的人。', true)) return;
+  if(mac) { try { await invoke('export'); } catch(error) { setError(error); } return; }
   const data = { schemaVersion: 1, profiles };
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' }));
   const link = document.createElement('a');
@@ -344,7 +351,7 @@ $('reload').onclick = async () => {
   } catch(error) { c.error=error; }
   finally { busy=false; render(); }
 };
-$('runtime-note').textContent = native ? '运行环境：Tauri 桌面客户端。' : '运行环境：网页预览，不具备本地操作权限。';
+$('runtime-note').textContent = mac ? `GeekOCTunnel ${import.meta.env.VITE_MACOS_VERSION || ''} · MyGo · macOS Intel。关闭窗口会断开连接并退出。` : native ? '运行环境：Tauri 桌面客户端。' : '运行环境：网页预览，不具备本地操作权限。';
 let preferences={closeBehavior:'ask',minimizeToTray:true,lightweightMode:false,lightweightDelaySeconds:60,autoReconnect:true,ignoreCertificateErrors:false};
 function receivePreferences(value) {
   preferences={...preferences,...value};

@@ -1,5 +1,7 @@
 #ifdef _WIN32
 #include "platform/windows/SessionPlatform.h"
+#elif defined(__APPLE__)
+#include "platform/macos/SessionPlatform.h"
 #else
 #include "platform/linux/SessionPlatform.h"
 #endif
@@ -331,6 +333,8 @@ struct Session {
         if (!udpEnabled) require(api.openconnect_disable_dtls(vpn) == 0, "protocol_failed");
 #ifdef _WIN32
         api.openconnect_set_reported_os(vpn, "win");
+#elif defined(__APPLE__)
+        api.openconnect_set_reported_os(vpn, "mac-intel");
 #else
         api.openconnect_set_reported_os(vpn, "linux");
 #endif
@@ -377,19 +381,28 @@ struct Session {
                 std::copy(wide.begin(),wide.end(),request.alias);
                 request.category = profile.networkCategory=="public" ? 1 : profile.networkCategory=="private" ? 2 : 0;
                 details.insert("requestedCategory",profile.networkCategory);
+#elif defined(__APPLE__)
+                Plan request = plan;
+                details.remove("adapterName");
 #else
                 LinuxPlan request{plan};
                 const auto encoded = alias.toUtf8();
                 require(!encoded.isEmpty() && encoded.size()<int(sizeof(request.interfaceName)), "invalid_adapter_name");
                 std::copy(encoded.begin(),encoded.end(),request.interfaceName);
 #endif
+#ifndef __APPLE__
                 std::copy(profileKey.begin(), profileKey.end(), request.profileKey);
+#endif
                 details.insert("username",loginUsername);
                 details.insert("certificateVerification",ignoreCertificateErrors ? "disabled" : "strict");
                 emit({{"event", "network"}, {"details", details}});
                 reportTransport(false);
                 emit({{"event", "permission"}});
-                Handle data(helper.start(id.toStdString(), request, cancelled.get()));
+                geekoc::vpn::Handle data(helper.start(id.toStdString(), request, cancelled.get()));
+#ifdef __APPLE__
+                details.insert("adapterName", helper.interfaceName());
+                emit({{"event","adapter"},{"details", details}});
+#endif
 #ifdef _WIN32
                 details.insert("adapterLuid",QString::number(helper.adapterLuid()));
                 details.insert("networkCategory",QStringList{"unknown","public","private","domain"}.value(int(helper.category()),"unknown"));

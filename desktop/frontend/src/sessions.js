@@ -1,12 +1,11 @@
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { invoke, listen, uuid, mac } from './runtime';
 
 const $ = id => document.getElementById(id);
 const connections = new Map();
 let ui, timer = null, appVisible = true, dialogSession = null, logSequence = 0, renderedLogProfile = null;
 let lastRenderedLog = 0, trayAvailable = false, restoring = false, ready = Promise.resolve();
 const visible = () => appVisible && !document.hidden;
-export const stateNames = { idle:'未连接', preparing:'正在连接', authenticating:'等待登录', connecting:'建立隧道', permission:'等待授权', connected:'已连接', reconnecting:'等待重连', disconnecting:'正在断开', failed:'清理待确认' };
+export const stateNames = { idle:'未连接', preparing:'正在连接', authenticating:'等待登录', connecting:'建立隧道', permission:mac ? '配置网络' : '等待授权', connected:'已连接', reconnecting:'等待重连', disconnecting:'正在断开', failed:'清理待确认' };
 const logMessages = {
   connect_requested:'开始连接。', user_disconnect:'用户请求断开，自动重连已停止。',
   tcp_connected:'已建立到网关的 TCP 连接。', tls_negotiating:'正在进行 TLS 握手和证书校验。',
@@ -16,7 +15,7 @@ const logMessages = {
   certificate_accepted_once:'已仅为本次证书核对允许继续。', certificate_rejected:'证书未获允许，连接已停止。',
   credentials_saved:'登录信息已保存到系统凭据库。',
   preparing:'正在解析并连接网关。', connecting:'正在协商隧道和网络配置。',
-  permission:'等待系统授权并应用隧道配置。', connected:'连接成功，隧道配置已应用。',
+  permission:mac ? '系统网络助手正在应用隧道配置。' : '等待系统授权并应用隧道配置。', connected:'连接成功，隧道配置已应用。',
   disconnecting:'正在关闭隧道并清理本次网络配置。', disconnected:'连接已结束，网络清理已确认。',
   certificate_verification_disabled:'全局设置已强行忽略服务器证书校验。',
   dtls_negotiating:'正在尝试建立 DTLS / UDP 数据通道；TCP 通道继续可用。',
@@ -80,10 +79,16 @@ function duration(c) {
   const seconds = Math.floor((c.connectedAt ? Date.now()-c.connectedAt : c.duration)/1000);
   return seconds ? `${Math.floor(seconds/3600).toString().padStart(2,'0')}:${Math.floor(seconds%3600/60).toString().padStart(2,'0')}:${(seconds%60).toString().padStart(2,'0')}` : c.connectedAt ? '00:00:00' : '—';
 }
+function updateMetric(id, text) {
+  const element = $(id);
+  if (element.textContent !== text) element.textContent = text;
+}
 function refreshMetrics(c) {
-  $('duration').textContent=duration(c); $('received').textContent=bytes(c.received); $('sent').textContent=bytes(c.sent);
-  $('state').textContent = c.state === 'reconnecting' ? `等待重连 · ${Math.max(0,Math.ceil((c.retryAt-Date.now())/1000))} 秒` : stateNames[c.state] || '正在连接';
-  $('state').dataset.state=c.state;
+  updateMetric('duration', duration(c));
+  updateMetric('received', bytes(c.received));
+  updateMetric('sent', bytes(c.sent));
+  updateMetric('state', c.state === 'reconnecting' ? `等待重连 · ${Math.max(0,Math.ceil((c.retryAt-Date.now())/1000))} 秒` : stateNames[c.state] || '正在连接');
+  if ($('state').dataset.state !== c.state) $('state').dataset.state=c.state;
 }
 function listValues(id, values, empty) {
   const element=$(id); element.replaceChildren();
@@ -225,7 +230,7 @@ export async function connectSelected(promptLogin=false) {
   await ready;
   if(c.id || c.state==='failed') return;
   if(running().length>=8) { fail(c,'session_limit'); redraw(); return; }
-  Object.assign(c,{id:crypto.randomUUID(),name:profile.name,server:profile.server,state:'preparing',generation:1,sequence:0,network:null,error:null,
+  Object.assign(c,{id:uuid(),name:profile.name,server:profile.server,state:'preparing',generation:1,sequence:0,network:null,error:null,
     remember:false,received:null,sent:null,connectedAt:0,duration:0,stopping:false});
   logCode(c,'connect_requested'); redraw();
   const id=c.id;

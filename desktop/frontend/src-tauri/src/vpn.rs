@@ -1,9 +1,13 @@
 use serde_json::{json, Value};
 use std::{collections::{HashMap, BTreeMap, VecDeque}, sync::{atomic::{AtomicBool, Ordering}, Mutex}, process::Stdio, time::Duration};
 use tauri::{Emitter, Manager};
-use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, sync::mpsc};
+use tokio::sync::mpsc;
+#[path="../../../core/session.rs"]
+mod session;
+use session::{uuid, LIMIT};
+#[cfg(test)]
+use session::cleanup_after_event;
 
-const LIMIT: usize = 65536;
 struct Active { profile: String, sender: mpsc::Sender<Value> }
 #[derive(Default)]
 struct Replay { id: String, name: String, recent: VecDeque<Value>, latest: HashMap<String, Value> }
@@ -171,11 +175,6 @@ fn can_start(active: &HashMap<String, Active>, id: &str, profile: &str) -> bool 
     active.len() < 8 && !active.contains_key(id) && !active.values().any(|session| session.profile == profile)
 }
 
-fn uuid(value: &str) -> bool {
-    value.len() == 36 && value.bytes().enumerate().all(|(i, c)|
-        if [8,13,18,23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() && !c.is_ascii_uppercase() })
-}
-
 #[tauri::command]
 pub async fn vpn_start(app: tauri::AppHandle, session_id: String, profile_id: String, prompt_login: Option<bool>) -> Result<(), String> {
     if !uuid(&session_id) || profile_id.is_empty() || profile_id.len() > 128 { return Err("invalid_request".into()); }
@@ -231,83 +230,11 @@ pub fn close_requested(app: &tauri::AppHandle) -> bool {
     } else { false }
 }
 
-async fn read_event(reader: &mut BufReader<tokio::process::ChildStdout>) -> Result<Option<Value>, &'static str> {
-    use tokio::io::AsyncReadExt;
-    let mut bytes = Vec::new();
-    (&mut *reader).take((LIMIT + 1) as u64).read_until(b'\n', &mut bytes).await.map_err(|_| "session_read_failed")?;
-    if bytes.is_empty() { return Ok(None); }
-    if bytes.len() > LIMIT || bytes.last() != Some(&b'\n') { return Err("invalid_session_event"); }
-    serde_json::from_slice(&bytes).map(Some).map_err(|_| "invalid_session_event")
-}
-
-fn cleanup_after_event(previous: bool, event: &Value) -> bool {
-    if event["event"]!="state" {return previous;}
-    if event["state"]=="preparing" {return false;}
-    event["cleanupConfirmed"].as_bool().unwrap_or(previous)
-}
-
-async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: tokio::process::Child,
-    mut commands: mpsc::Receiver<Value>, policy: crate::desktop::Settings, prompt_login: bool) {
-    let mut clean = false;
-    let mut sequence = 0_u64;
-    let mut generation = 1_u64;
-    let mut stopped=false;
-    let mut terminal=false;
-    let outcome: Result<(), &'static str> = async {
-        let mut input = child.stdin.take().ok_or("session_start_failed")?;
-        let mut output = BufReader::new(child.stdout.take().ok_or("session_start_failed")?);
-        let start = json!({"schemaVersion":1,"sessionId":id,"profileId":profile,
-            "promptLogin":prompt_login,"autoReconnect":policy.auto_reconnect,"ignoreCertificateErrors":policy.ignore_certificate_errors}).to_string() + "\n";
-        input.write_all(start.as_bytes()).await.map_err(|_| "session_start_failed")?;
-        let mut stop_deadline: Option<tokio::time::Instant> = None;
-        // Keep the read future alive across command arrivals: read_until is not cancellation safe.
-        let mut next = Box::pin(read_event(&mut output));
-        loop {
-            tokio::select! {
-                value = &mut next => {
-                    let Some(event) = value? else { break; };
-                    let next_generation = event["generation"].as_u64().unwrap_or(0);
-                    if event["schemaVersion"] != 1 || event["sessionId"] != id || next_generation < generation || next_generation > generation + 1
-                        || event["sequence"].as_u64().unwrap_or(0) <= sequence { return Err("invalid_session_event"); }
-                    sequence = event["sequence"].as_u64().unwrap_or(0);
-                    generation = next_generation;
-                    clean=cleanup_after_event(clean,&event);
-                    terminal=event["event"]=="state" && event["cleanupConfirmed"].is_boolean()
-                        && matches!(event["state"].as_str(),Some("idle"|"failed"));
-                    publish(&app,&profile,event);
-                    drop(next);
-                    next = Box::pin(read_event(&mut output));
-                }
-                Some(request) = commands.recv() => {
-                    if stopped || terminal { continue; }
-                    if request["action"] == "stop" && stop_deadline.is_none() {
-                        stopped=true;
-                        stop_deadline = Some(tokio::time::Instant::now() + Duration::from_secs(25));
-                    }
-                    let mut bytes = (request.to_string() + "\n").into_bytes();
-                    let result = tokio::time::timeout(Duration::from_secs(2), input.write_all(&bytes)).await;
-                    bytes.fill(0);
-                    match result {
-                        Ok(Ok(()))=>(),
-                        Ok(Err(error)) if error.kind()==std::io::ErrorKind::BrokenPipe=>{
-                            stop_deadline.get_or_insert(tokio::time::Instant::now()+Duration::from_secs(5));
-                        }
-                        _=>return Err("session_write_failed"),
-                    }
-                }
-                _ = async {
-                    match stop_deadline {
-                        Some(deadline) => tokio::time::sleep_until(deadline).await,
-                        None => std::future::pending::<()>().await,
-                    }
-                } => { return Err("session_stop_timeout"); }
-            }
-        }
-        tokio::time::timeout(Duration::from_secs(5), child.wait()).await.map_err(|_| "session_stop_timeout")?
-            .map_err(|_| "session_failed")?;
-        Ok(())
-    }.await;
-    if outcome.is_err() { let _ = child.kill().await; }
+async fn run(app: tauri::AppHandle, id: String, profile: String, child: tokio::process::Child,
+    commands: mpsc::Receiver<Value>, policy: crate::desktop::Settings, prompt_login: bool) {
+    let start = json!({"schemaVersion":1,"sessionId":id,"profileId":profile,
+        "promptLogin":prompt_login,"autoReconnect":policy.auto_reconnect,"ignoreCertificateErrors":policy.ignore_certificate_errors});
+    let session::Outcome {mut clean, sequence, generation, stopped, error} = session::supervise(&id,start,child,commands,|event| publish(&app,&profile,event)).await;
     let state = app.state::<Sessions>();
     let mut rechecked=false;
     #[cfg(windows)]
@@ -326,7 +253,7 @@ async fn run(app: tauri::AppHandle, id: String, profile: String, mut child: toki
         active.is_empty()
     };
     publish(&app,&profile,json!({"schemaVersion":1,"event":"ended","sessionId":id,"sequence":sequence+1,"generation":generation,
-        "cleanupConfirmed":clean,"rechecked":rechecked,"stopped":stopped,"error":if !clean {"network_cleanup_unconfirmed"} else {outcome.err().unwrap_or("")}}));
+        "cleanupConfirmed":clean,"rechecked":rechecked,"stopped":stopped,"error":if !clean {"network_cleanup_unconfirmed"} else {error.unwrap_or("")}}));
     if empty && state.closing.load(Ordering::SeqCst) {
         if !state.close_failed.load(Ordering::SeqCst) { app.exit(0); }
         else { state.closing.store(false, Ordering::SeqCst); crate::desktop::show(&app); }
