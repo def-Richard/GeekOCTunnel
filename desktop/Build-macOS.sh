@@ -17,7 +17,7 @@ stage=$(mktemp -d "$out/stage.XXXXXX")
 components="$stage.plist"
 trap 'rm -rf "$gui" "$stage"; rm -f "$components"' EXIT
 (cd "$repo/desktop/macos" && go mod vendor -o "$gui/vendor")
-cp "$repo/desktop/macos/"*.go "$repo/desktop/macos/"go.{mod,sum} "$gui/"
+cp "$repo/desktop/macos/VERSION" "$repo/desktop/macos/"*.go "$repo/desktop/macos/tray-states.png" "$repo/desktop/macos/app-icon.png" "$repo/desktop/macos/"go.{mod,sum} "$gui/"
 python3 "$repo/desktop/macos/native-darwin.py" "$gui/vendor/github.com/egoist/mygo/internal/darwin/objc.go"
 (
     cd "$gui"

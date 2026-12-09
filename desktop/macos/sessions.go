@@ -15,7 +15,7 @@ type sessionBridge struct {
 }
 
 func loadSessions(path string) (sessionBridge, error) {
-	lib, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_LOCAL)
+	lib, err := openLibrary(path)
 	if err != nil {
 		return sessionBridge{}, err
 	}
@@ -25,7 +25,7 @@ func loadSessions(path string) (sessionBridge, error) {
 	purego.RegisterLibFunc(&b.next, lib, "geekoc_session_next")
 	return b, nil
 }
-func (b *sessionBridge) forward(window *mygo.Window, receive func(envelope)) {
+func (b *sessionBridge) forward(receive func(envelope)) {
 	buf := make([]byte, 128*1024)
 	for {
 		n := b.next(buf, uintptr(len(buf)))
@@ -38,12 +38,12 @@ func (b *sessionBridge) forward(window *mygo.Window, receive func(envelope)) {
 		}
 		var message envelope
 		if json.Unmarshal(buf[:n], &message) == nil {
-			window.Update(func() { receive(message) })
+			mygo.RunOnMain(func() { receive(message) })
 		}
 	}
 }
-func (d *Desktop) Start(id, profile string, prompt, reconnect, ignoreCert bool) error {
-	data, err := json.Marshal(map[string]any{"schemaVersion": 1, "sessionId": id, "profileId": profile, "promptLogin": prompt, "autoReconnect": reconnect, "ignoreCertificateErrors": ignoreCert})
+func (d *Desktop) Start(id, profile string, prompt, reconnect, ignoreCert, debug bool) error {
+	data, err := json.Marshal(map[string]any{"schemaVersion": 1, "sessionId": id, "profileId": profile, "debugMode": debug, "promptLogin": prompt, "autoReconnect": reconnect, "ignoreCertificateErrors": ignoreCert})
 	if err != nil {
 		return err
 	}

@@ -61,8 +61,11 @@ fn start(request: Value) -> Result<(), &'static CStr> {
     }
     let rt = RUNTIME.as_ref().map_err(|_| c"session_start_failed")?;
     let core = std::env::current_exe()
-        .map_err(|_| c"vpn_backend_unavailable")?
-        .with_file_name("geekoctunnel-core");
+        .map_err(|_| c"vpn_backend_unavailable")?;
+    let directory = core.parent().ok_or(c"vpn_backend_unavailable")?;
+    #[cfg(target_os="linux")]
+    let directory = directory.join("native");
+    let core = directory.join(if cfg!(windows) { "geekoctunnel-core.exe" } else { "geekoctunnel-core" });
     let mut sessions = SESSIONS.lock().unwrap();
     if sessions.closing
         || sessions.active.len() >= 8
@@ -72,8 +75,10 @@ fn start(request: Value) -> Result<(), &'static CStr> {
         return Err(c"session_busy");
     }
     let _entered = rt.enter();
-    let child = tokio::process::Command::new(core)
-        .stdin(Stdio::piped())
+    let mut command = tokio::process::Command::new(core);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    let child = command.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)

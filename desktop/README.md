@@ -1,12 +1,12 @@
 # GeekOCTunnel Desktop
 
 A desktop OpenConnect client for ocserv and AnyConnect-compatible gateways. The
-MyGo (macOS Intel) and Tauri 2 (Windows/Linux) interfaces manage server profiles, authentication and connection status.
+MyGo native interfaces manage server profiles, authentication and connection status.
 A shared C++ core handles the VPN protocol; a separately authorized helper
 configures the operating system's temporary tunnel interface.
 
 **Desktop: IPv4 split tunnels, up to eight independent servers.** Download the
-[Windows/Linux release](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.26).
+[Windows/Linux release](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.29).
 See the [Windows validation report](../doc/DESKTOP_WINDOWS_DIAGNOSTICS.md) for measured
 results and the [roadmap](../doc/NEXT_CROSS_PLATFORM_PLAN.md) for later work.
 
@@ -42,12 +42,12 @@ results and the [roadmap](../doc/NEXT_CROSS_PLATFORM_PLAN.md) for later work.
   and failure. A number badge counts established tunnels (2–8). Windows hover text
   names connected/pending servers; the menu shows the longer status list on both
   platforms. It contains profile names, not endpoints or login details. Updates
-  come from native events and continue while the WebView is released, without polling.
+  come from native events and continue while the window is released, without polling.
 - Only one application instance runs per user. Launching again restores the existing
-  window, including after lightweight mode has released its WebView. Exit older
+  window, including after lightweight mode has released its window. Exit older
   previews before upgrading; they do not implement the activation protocol.
 - Global settings control close/minimize behavior, automatic reconnect, and an optional
-  lightweight mode that destroys the hidden WebView after 5–3600 seconds. Reopening
+  lightweight mode that destroys the hidden native window after a delay. Reopening
   recreates the window and restores bounded diagnostics from the Rust backend.
 - Each profile can enable UDP/DTLS; connection details show the actual active data
   transport and fall back to TLS/TCP if DTLS is unavailable. Existing profiles stay TCP.
@@ -62,7 +62,7 @@ results and the [roadmap](../doc/NEXT_CROSS_PLATFORM_PLAN.md) for later work.
 
 | Platform | Requirements | Network implementation |
 | --- | --- | --- |
-| Windows x64 | Windows 10 1903+ / 11, WebView2, MSVC runtime, administrator consent | Signed Wintun DLL, private named pipes, Windows IP/DNS APIs |
+| Windows x64 | Windows 10 1903+ / 11, MSVC runtime, administrator consent | Signed Wintun DLL, private named pipes, Windows IP/DNS APIs |
 | Ubuntu 24.04 / Debian 12 x64 | Qt 6, GTK 3, WebKitGTK 4.1, Chinese fonts, accessibility service, Polkit agent, iproute2, active systemd-resolved | Nonpersistent TUN, peer-checked Unix socket, Polkit helper, per-link resolved settings |
 | macOS Intel | MyGo / Rust | Intel package with a socket-activated launch daemon |
 
@@ -158,3 +158,9 @@ use the higher of that version and Android's VERSION_NAME.
 ## macOS Intel package
 
 On Intel macOS, run `desktop/Build-macOS.sh` with CMake, Go and Rust on `PATH`. Set `SDK_PREFIX` to the Qt 6 and dependency prefix, `OPENCONNECT_INCLUDE_DIR` to the OpenConnect headers and `OPENCONNECT_RUNTIME` to the Intel OpenConnect 9.12 dylib built with `dependencies/openconnect-nonblocking-tls.patch`. The package version comes from `desktop/macos/VERSION`. The script runs the desktop and native GUI tests and writes the versioned installer to `build/macos-intel`.
+
+### Windows 和 Linux 的 MyGo 原生客户端
+
+两个平台复用 macOS 0.1.28 的 `desktop/macos` 控件、工作区和 Rust 会话管理代码。Windows 便携启动器将 UI、会话库和原有网络组件释放到 `%LOCALAPPDATA%\GeekOCTunnel\Runtime`。Linux 安装到 `/opt/geekoctunnel`，普通用户启动界面，Polkit 按连接授权。原生窗口无需 WebView2 或 WebKitGTK。
+
+构建需要 Go 1.27.3 或兼容版本，以及 Rust 工具链。Windows 使用 `desktop/Build-MyGoWindows.ps1 -NativeDirectory <已构建的桌面网络组件目录> -OutputDirectory <输出目录>`。在 Ubuntu/Debian 上准备 Qt 6、OpenConnect 头文件和匹配的 `OPENCONNECT_RUNTIME` 后，运行 `bash desktop/Build-MyGoLinux.sh <输出目录>`。构建脚本运行 MyGo 的登录、连接和设置控件测试。`TestLoopbackTunnel` 需要独立的测试网关和临时配置。

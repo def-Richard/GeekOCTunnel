@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/egoist/mygo/ui"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,6 +18,7 @@ func TestNativeConnectAndAuthentication(t *testing.T) {
 	}}}
 	a := newWorkspace(d)
 	a.profiles = []profile{{ID: "verification-native", Name: "Verification", Server: "localhost:443"}}
+	a.prefs.DebugMode = true
 	a.selected = a.profiles[0].ID
 	a.revision = "revision"
 	view := ui.NewTester(a.view, 1080, 760)
@@ -28,10 +30,14 @@ func TestNativeConnectAndAuthentication(t *testing.T) {
 	}
 	click("连接")
 	s := a.session(a.selected)
-	if s.id == "" || command["profileId"] != a.selected {
+	if s.id == "" || command["profileId"] != a.selected || command["debugMode"] != true {
 		t.Fatal("missing start")
 	}
 	recv := func(e event) { e.SessionID = s.id; a.receive(envelope{a.selected, e}) }
+	recv(event{Event: "diagnostic", OfferedV6: true, SkippedRoutes: 2, SkippedDns: 1, Message: "sensitive.fixture", Details: network{Username: "sensitive.fixture"}})
+	if len(s.logs) == 0 || strings.Contains(s.logs[len(s.logs)-1], "sensitive.fixture") || !strings.Contains(s.logs[len(s.logs)-1], "路由 2") {
+		t.Fatal("unsafe or incomplete diagnostic")
+	}
 	recv(event{Event: "authentication", ChallengeID: "form-1", Fields: []field{{Name: "password", Label: "密码", Secret: true}}})
 	s.challenge.Fields[0].Input = "fixture"
 	group := field{Name: "group", Type: "select", Choices: []struct{ Label, Value string }{{"VPN", "first"}, {"VPN", "second"}}}
@@ -81,5 +87,32 @@ func TestNativeSettingsAndEditor(t *testing.T) {
 	v.Frame()
 	if !v.HasText("服务器地址") {
 		t.Fatal(v.Texts())
+	}
+}
+func TestDetailNavigation(t *testing.T) {
+	a := newWorkspace(&Desktop{})
+	a.profiles = []profile{{ID: "demo", Name: "测试服务器", Server: "vpn.example.test"}}
+	a.selected = "demo"
+	a.revision = "1"
+	v := ui.NewTester(a.view, 760, 600)
+	if !v.HasText(versionLabel) {
+		t.Fatal("home version missing")
+	}
+	for _, tab := range []string{"连接日志", "服务器详情", "连接信息"} {
+		if err := v.Click(tab); err != nil {
+			t.Fatal(err)
+		}
+		if a.section != tab {
+			t.Fatalf("section %s", a.section)
+		}
+	}
+	if err := v.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Click("取消"); err != nil {
+		t.Fatal(err)
+	}
+	if a.page != "" {
+		t.Fatal("settings did not return to connection")
 	}
 }

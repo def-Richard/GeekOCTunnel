@@ -6,6 +6,7 @@
 #include "platform/linux/SessionPlatform.h"
 #endif
 #include "core/ProfileStore.h"
+#include "core/IPv4Plan.h"
 #include "core/SessionDiagnostics.h"
 #ifdef _MSC_VER
 #define __attribute__(x)
@@ -86,6 +87,7 @@ struct Session {
     bool remember = false, credentialAttempted = false, credentialSaved = false;
     std::string failureCode;
     uint32_t serverRouteCount = 0;
+    bool debugMode = false;
     bool autoReconnect = true, ignoreCertificateErrors = false, udpEnabled = false;
     QString transport;
     std::atomic_uint generation{1};
@@ -263,40 +265,17 @@ struct Session {
     Plan networkPlan() {
         const oc_ip_info *info = nullptr;
         require(api.openconnect_get_ip_info(vpn, &info, nullptr, nullptr) == 0 && info, "missing_ip_configuration");
-        require(!info->addr6 && !info->split_excludes, "unsupported_network_plan");
-        Plan plan; bool ok = false;
-        plan.address = QHostAddress(QString::fromUtf8(info->addr ? info->addr : "")).toIPv4Address(&ok);
-        require(ok, "unsupported_network_plan"); plan.prefix = 32;
-        plan.gateway = QHostAddress(QString::fromUtf8(info->gateway_addr ? info->gateway_addr : "")).toIPv4Address(&ok);
-        require(ok, "unsupported_network_plan"); plan.mtu = uint32_t(info->mtu);
-        auto addRoute = [&](uint32_t network, uint32_t prefix) {
-            require(prefix > 0 && prefix <= 32, "full_tunnel_not_supported");
-            Route next{network & mask(prefix), prefix};
-            for (uint32_t i = 0; i < plan.routeCount; ++i)
-                if (plan.routes[i].network == next.network && plan.routes[i].prefix == next.prefix) return;
-            require(plan.routeCount < MaxRoutes, "too_many_routes"); plan.routes[plan.routeCount++] = next;
+        PlanDiagnostics diag;
+        const auto report = [&] {
+            if (debugMode) emit({{"event","diagnostic"},{"offeredV6",diag.offeredV6},
+                {"skippedRoutes",diag.skippedRoutes},{"skippedExcludes",diag.skippedExcludes},{"skippedDns",diag.skippedDns}});
         };
-        require(info->split_includes != nullptr, "full_tunnel_not_supported");
-        for (auto *route = info->split_includes; route; route = route->next) {
-            const auto value = QString::fromUtf8(route->route); const auto parts = value.split('/');
-            require(parts.size() == 2, "unsupported_network_plan");
-            const auto address = QHostAddress(parts[0]).toIPv4Address(&ok); require(ok, "unsupported_network_plan");
-            uint32_t prefix = parts[1].toUInt(&ok);
-            if (!ok) {
-                const auto netmask = QHostAddress(parts[1]).toIPv4Address(&ok); require(ok, "unsupported_network_plan");
-                prefix = 0; while (prefix < 32 && (netmask & (uint32_t(1) << (31 - prefix)))) ++prefix;
-                require(netmask == mask(prefix), "unsupported_network_plan");
-            }
-            addRoute(address, prefix);
-        }
-        serverRouteCount = plan.routeCount;
-        for (const auto dns : info->dns) if (dns && *dns) {
-            const auto address = QHostAddress(QString::fromUtf8(dns)).toIPv4Address(&ok); require(ok, "unsupported_network_plan");
-            plan.dns[plan.dnsCount++] = address;
-            bool routed = false; for (uint32_t i = 0; i < plan.routeCount; ++i) routed |= contains(plan.routes[i], address);
-            if (!routed) addRoute(address, 32);
-        }
-        require(valid(plan), "unsupported_network_plan"); return plan;
+        try {
+            auto plan = ipv4Plan(*info,diag);
+            serverRouteCount = diag.included;
+            report();
+            return plan;
+        } catch (const std::exception &) { report(); throw; }
     }
     void input() {
         QByteArray pending;
@@ -354,6 +333,7 @@ struct Session {
             loginUsername.clear(); failureCode.clear(); outcome.clear(); int platformError = 0;
             try {
                 emit({{"event", "state"}, {"state", "preparing"}, {"profileName", profile.name}}); createVpn(profile, ca);
+                if (debugMode) log("debug_ipv4_requested");
                 require(!stopping, "cancelled");
                 const auto authentication = api.openconnect_obtain_cookie(vpn);
                 if (authentication != 0) {
@@ -398,6 +378,7 @@ struct Session {
                 emit({{"event", "network"}, {"details", details}});
                 reportTransport(false);
                 emit({{"event", "permission"}});
+                if (debugMode) log("debug_helper_start");
                 geekoc::vpn::Handle data(helper.start(id.toStdString(), request, cancelled.get()));
 #ifdef __APPLE__
                 details.insert("adapterName", helper.interfaceName());
@@ -426,6 +407,7 @@ struct Session {
             if (!stopping && !outcome.empty() && outcome != "cancelled")
                 emit({{"event", "error"}, {"code", QString::fromStdString(outcome)}, {"platformError", platformError}, {"retryable", retryableFailure(outcome)}});
             state("disconnecting"); helper.requestStop(); freeVpn(); clean = helper.stop();
+            if (debugMode && clean) log("debug_cleanup_ok");
             if (!clean) { emit({{"event", "error"}, {"code", "network_cleanup_unconfirmed"}, {"retryable", false}}); break; }
             if (stopping || !autoReconnect || !retryableFailure(outcome)) break;
             const auto delay = reconnectDelay(retries++);
@@ -469,11 +451,12 @@ int main(int argc, char **argv) {
                 if (candidate.id == start.value("profileId").toString()) profile = candidate;
             require(!profile.id.isEmpty(), "profile_not_found");
         }
-        for (const auto key : {"autoReconnect", "ignoreCertificateErrors", "testEnableUdp"})
+        for (const auto key : {"autoReconnect", "ignoreCertificateErrors", "testEnableUdp", "debugMode"})
             require(!start.contains(key) || start.value(key).isBool(), "invalid_start");
         if (parser.isSet("test-server")) profile.enableUdp = start.value("testEnableUdp").toBool(false);
         Session session; session.id = id;
         session.credentialAttempted = start.value("promptLogin").toBool(false);
+        session.debugMode = start.value("debugMode").toBool(false);
         session.autoReconnect = start.value("autoReconnect").toBool(true);
         session.ignoreCertificateErrors = start.value("ignoreCertificateErrors").toBool(false);
         return session.run(profile, parser.value("ca-file"));

@@ -1,4 +1,5 @@
 #include "core/NetworkProtocol.h"
+#include "core/IPv4Plan.h"
 #include "core/SessionDiagnostics.h"
 #include <QtTest>
 using namespace geekoc::vpn;
@@ -6,6 +7,26 @@ class NetworkPlanTests : public QObject {
     Q_OBJECT
     Plan base() { Plan p; p.address = 0xc0000202; p.gateway = 0x7f000001; p.routeCount = 1; p.routes[0] = {0xc0000200, 24}; p.dnsCount = 1; p.dns[0] = 0xc0000201; return p; }
 private slots:
+    void dualStackIPv4Only() {
+        char gateway[]="198.51.100.1";
+        oc_split_include v4{"192.0.2.0/255.255.255.0",nullptr};
+        oc_split_include v6{"2001:db8::/48",&v4}, excluded{"2001:db8:1::/64",nullptr};
+        oc_ip_info info{}; info.addr="192.0.2.2"; info.addr6="2001:db8::2"; info.gateway_addr=gateway;
+        info.mtu=1400; info.split_includes=&v6; info.split_excludes=&excluded;
+        info.dns[0]="2001:db8::53"; info.dns[1]="203.0.113.53";
+        PlanDiagnostics diag; auto plan=ipv4Plan(info,diag);
+        QVERIFY(valid(plan)); QCOMPARE(plan.routeCount,2u); QCOMPARE(plan.dnsCount,1u); QCOMPARE(diag.included,1u);
+        QVERIFY(diag.offeredV6); QCOMPARE(diag.skippedDns,1); QCOMPARE(diag.skippedExcludes,1); QCOMPARE(diag.skippedRoutes,1);
+        const auto reason=[&]()->QByteArray{try {PlanDiagnostics d; ipv4Plan(info,d);return {};}catch(const std::runtime_error &err){return err.what();}};
+        info.dns[1]=nullptr; PlanDiagnostics onlyV6Dns; QCOMPARE(ipv4Plan(info,onlyV6Dns).dnsCount,0u);
+        excluded.route="192.0.2.1/32"; QCOMPARE(reason(),"ipv4_exclude_not_supported"); info.split_excludes=nullptr;
+        v6.next=nullptr; QCOMPARE(reason(),"missing_ipv4_split_routes"); info.split_includes=&v4;
+        v4.route="0.0.0.0/0"; QCOMPARE(reason(),"full_tunnel_not_supported");
+        v4.route="198.51.100.0/24"; QCOMPARE(reason(),"route_covers_gateway");
+        v4.route="192.0.2.0/255.0.255.0"; QCOMPARE(reason(),"invalid_route_mask");
+        v4.route="192.0.2.0/45"; QCOMPARE(reason(),"invalid_ipv4_prefix");
+        info.addr=nullptr; QCOMPARE(reason(),"missing_tunnel_ipv4");
+    }
     void diagnosticBoundaries() {
         QVERIFY(authenticationRejected(nullptr, "Login failed: please re-enter the password."));
         QVERIFY(authenticationRejected("denied", ""));

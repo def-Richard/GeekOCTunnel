@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -29,11 +30,17 @@ type document struct {
 	Profiles []profile `json:"profiles"`
 }
 type preferences struct {
+	DebugMode               bool
 	AutoReconnect           bool
 	IgnoreCertificateErrors bool
+	LightweightMode         bool
+	LightweightDelaySeconds int
+	MinimizeToTray          bool
+	CloseBehavior           string
 }
 type network struct {
 	Address, Gateway, Transport, AdapterName, Username, CertificateVerification string
+	NetworkCategory                                                             string
 	MTU                                                                         int
 	DNS                                                                         []string
 	Routes                                                                      []struct{ Destination, Source string }
@@ -68,6 +75,8 @@ func (f *field) choiceLabels() []string {
 }
 
 type event struct {
+	OfferedV6                                                                                  bool
+	SkippedRoutes, SkippedExcludes, SkippedDns, PlatformError                                  int
 	Event, State, SessionID, Code, Error, ChallengeID, Fingerprint, Reason, Message, Transport string
 	Fields                                                                                     []field
 	Details                                                                                    network
@@ -99,15 +108,24 @@ type workspace struct {
 	sessions                         map[string]*sessionView
 	prefs, draft                     preferences
 	configFile                       string
+	tray                             *mygo.Tray
+	trayStatus                       string
+	releaseEpoch                     uint64
+	releaseTimer                     *time.Timer
+	section                          string
 	stats                            *time.Timer
 }
 
 func newWorkspace(d *Desktop) *workspace {
-	a := &workspace{backend: d, sessions: map[string]*sessionView{}, prefs: preferences{AutoReconnect: true}}
+	a := &workspace{backend: d, sessions: map[string]*sessionView{}, prefs: preferences{AutoReconnect: true, MinimizeToTray: true, LightweightMode: true, LightweightDelaySeconds: 30, CloseBehavior: "ask"}}
 	if dir, err := os.UserConfigDir(); err == nil {
 		a.configFile = filepath.Join(dir, "GeekOCTunnel", "native-settings.json")
-		if data, err := os.ReadFile(a.configFile); err == nil {
-			var p = preferences{AutoReconnect: true}
+		data, err := os.ReadFile(a.configFile)
+		if os.IsNotExist(err) && runtime.GOOS != "darwin" {
+			data, err = os.ReadFile(filepath.Join(dir, "io.github.def-richard.geekoctunnel.desktop-preview", "window-preferences.json"))
+		}
+		if err == nil {
+			p := a.prefs
 			if json.Unmarshal(data, &p) == nil {
 				a.prefs = p
 			}
@@ -263,7 +281,7 @@ func (a *workspace) connect(prompt bool) {
 	if s.id != "" || s.state == "failed" {
 		return
 	}
-	if a.report(a.backend.Start(id, p.ID, prompt, a.prefs.AutoReconnect, a.prefs.IgnoreCertificateErrors)) {
+	if a.report(a.backend.Start(id, p.ID, prompt, a.prefs.AutoReconnect, a.prefs.IgnoreCertificateErrors, a.prefs.DebugMode)) {
 		*s = sessionView{id: id, state: "preparing", logs: s.logs}
 	}
 }
@@ -287,7 +305,7 @@ func (a *workspace) stop(s *sessionView) {
 	}
 }
 func (a *workspace) armStats() {
-	if a.window == nil || a.stats != nil || a.window.IsMinimized() {
+	if a.window == nil || a.stats != nil || (a.window.IsMinimized() || !a.window.IsVisible()) {
 		return
 	}
 	s := a.session(a.selected)
@@ -295,9 +313,12 @@ func (a *workspace) armStats() {
 		return
 	}
 	a.stats = time.AfterFunc(2*time.Second, func() {
-		a.window.Update(func() {
+		mygo.RunOnMain(func() {
 			a.stats = nil
-			if s == a.session(a.selected) && s.state == "connected" && !a.window.IsMinimized() {
+			if a.window == nil {
+				return
+			}
+			if s == a.session(a.selected) && s.state == "connected" && a.window.IsVisible() && !a.window.IsMinimized() {
 				a.send(s, "stats", nil)
 			}
 			a.armStats()
@@ -358,6 +379,7 @@ func (a *workspace) receive(m envelope) {
 	case "authentication", "certificate":
 		if !s.stopping {
 			s.challenge = &e
+			a.show()
 			for i := range e.Fields {
 				if len(e.Fields[i].Choices) > 0 {
 					e.Fields[i].Input = e.Fields[i].choiceLabels()[0]
@@ -368,16 +390,21 @@ func (a *workspace) receive(m envelope) {
 			}
 			s.log(explain(e.Event))
 		}
+	case "diagnostic":
+		s.log(fmt.Sprintf("调试 · IPv4 分流校验：下发 IPv6 隧道地址=%t；已跳过 IPv6 路由 %d、排除路由 %d、DNS %d。", e.OfferedV6, e.SkippedRoutes, e.SkippedExcludes, e.SkippedDns))
 	case "log":
 		s.log(explain(e.Code))
 	case "error":
 		s.problem = explain(e.Code)
+		if e.PlatformError > 0 {
+			s.problem += fmt.Sprintf("（系统错误 %d）", e.PlatformError)
+		}
 		s.log(s.problem)
 	case "credential":
 		if e.Saved {
-			s.log("登录信息已保存至钥匙串")
+			s.log("登录信息已保存至系统凭据库")
 		} else {
-			s.log("钥匙串保存失败")
+			s.log("系统凭据库保存失败")
 		}
 	case "ended":
 		s.challenge = nil
@@ -391,6 +418,9 @@ func (a *workspace) receive(m envelope) {
 			s.problem = explain(e.Error)
 		}
 		s.log(explain(s.state))
+	}
+	if e.Event == "state" || e.Event == "ended" || e.Event == "error" {
+		a.refreshTray()
 	}
 	a.armStats()
 }

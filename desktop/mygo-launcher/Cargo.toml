@@ -1,0 +1,17 @@
+[package]
+name = "geekoctunnel-portable"
+version = "0.1.29"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+sha2 = "0.10"
+flate2 = "1"
+
+[build-dependencies]
+sha2 = "0.10"
+flate2 = "1"
+
+[profile.release]
+strip = true
+lto = "thin"

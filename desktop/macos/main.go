@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -28,6 +29,7 @@ func (d *Desktop) Profiles(request string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(d.nativeDir, "geekoctunnel-bridge"))
+	configureChild(cmd)
 	cmd.Stdin = bytes.NewBufferString(request)
 	result, err := cmd.Output()
 	if err != nil || !json.Valid(result) {
@@ -73,8 +75,15 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	dir := filepath.Dir(exe)
-	sessions, err := loadSessions(filepath.Join(dir, "../Frameworks/libgeekoctunnel_session.dylib"))
+	if (runtime.GOOS == "windows" || runtime.GOOS == "linux") && os.Getenv("MYGO_GPU") == "" {
+		os.Setenv("MYGO_GPU", "0")
+	}
+	mygo.App.SetName("GeekOCTunnel")
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	dir, library := nativePaths(filepath.Dir(exe))
+	sessions, err := loadSessions(library)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -87,18 +96,44 @@ func main() {
 	})
 	mygo.App.WhenReady(func() {
 		screen.reload()
-		window := mygo.NewWindow(mygo.WindowOptions{Title: "GeekOCTunnel", Content: ui.View(screen.view), Width: 1080, Height: 760, MinWidth: 760, MinHeight: 600})
-		screen.window = window
-		window.OnRestore(screen.armStats)
-		go d.forward(window, screen.receive)
-		window.OnClose(func(e *mygo.CloseEvent) {
-			if d.stopAll() {
-				e.PreventDefault()
+		screen.openWindow()
+		screen.installTray()
+		mygo.App.OnWindowAllClosed(func() {
+			if screen.window != nil {
+				mygo.App.Quit()
 			}
 		})
-		window.OnClosed(mygo.App.Quit)
+		mygo.App.OnSecondInstance(func([]string, string) { screen.show() })
+		go d.forward(screen.receiveOnMain)
+
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
+	}
+}
+
+func (a *workspace) openWindow() {
+	window := mygo.NewWindow(mygo.WindowOptions{Title: "GeekOCTunnel", Content: ui.View(a.view), Width: 1000, Height: 700, MinWidth: 760, MinHeight: 600})
+	a.window = window
+	if err := window.SetIcon(appIcon); err != nil {
+		log.Print("window icon: ", err)
+	}
+	window.OnMinimize(func() {
+		if a.tray != nil && a.prefs.MinimizeToTray {
+			a.hide()
+		}
+	})
+	window.OnRestore(a.armStats)
+	window.OnClose(func(e *mygo.CloseEvent) {
+		if a.hideOnClose() || a.backend.stopAll() {
+			e.PreventDefault()
+		}
+	})
+}
+func (a *workspace) receiveOnMain(m envelope) {
+	if a.window != nil {
+		a.window.Update(func() { a.receive(m) })
+	} else {
+		a.receive(m)
 	}
 }

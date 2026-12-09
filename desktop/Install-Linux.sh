@@ -15,13 +15,13 @@ if ! $check_only; then
 fi
 bundle=$(realpath -- "${1:-$(dirname -- "${BASH_SOURCE[0]}")}")
 policy=io.github.def-richard.geekoctunnel.connect.policy
-binaries=(geekoctunnel native/geekoctunnel-core native/geekoctunnel-helper native/geekoctunnel-bridge native/libopenconnect.so.5)
+binaries=(geekoctunnel native/libgeekoctunnel_session.so native/geekoctunnel-core native/geekoctunnel-helper native/geekoctunnel-bridge native/libopenconnect.so.5)
 for file in "${binaries[@]}" app-icon.svg "$policy"; do
     [[ -f "$bundle/$file" && ! -L "$bundle/$file" ]] || { echo "Missing bundle file: $file" >&2; exit 1; }
 done
 [[ $(uname -m) == x86_64 ]] || { echo 'This bundle requires Linux x86_64.' >&2; exit 1; }
 . /etc/os-release
-packages=(libxml2 libsecret-tools gnome-keyring libwebkit2gtk-4.1-0 libayatana-appindicator3-1
+packages=(libxml2 libsecret-tools gnome-keyring libayatana-appindicator3-1
           liblz4-1 zlib1g iproute2 pkexec polkitd fonts-noto-cjk fontconfig at-spi2-core dbus-user-session)
 case "${ID:-}:${VERSION_ID:-}" in
     debian:12) packages+=(libqt6core6 libqt6network6 libgtk-3-0 libgnutls30) ;;
@@ -39,7 +39,7 @@ if ((${#missing[@]})); then
     apt-get -o APT::Update::Error-Mode=any update
     apt-get install -y --no-install-recommends --no-remove --no-upgrade "${missing[@]}"
 fi
-for file in "${binaries[@]}"; do
+for file in "${binaries[@]:1}"; do
     if ! dependencies=$(ldd "$bundle/$file" 2>&1) || [[ "$dependencies" == *'not found'* ]]; then
         printf '运行库检查失败 / Unresolved runtime dependencies: %s\n%s\n' "$file" "$dependencies" >&2
         exit 1
@@ -66,7 +66,7 @@ for process in /proc/[0-9]*/exe; do
         exit 1
     fi
 done
-for file in geekoctunnel native/geekoctunnel-core native/geekoctunnel-helper native/geekoctunnel-bridge native/libopenconnect.so.5 app-icon.svg; do
+for file in "${binaries[@]}" app-icon.svg; do
     [[ ! -L "$prefix/$file" ]] || { echo "Refusing symlink destination: $file" >&2; exit 1; }
 done
 install -d -o root -g root -m 0755 "$prefix/native"

@@ -1,12 +1,24 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"runtime"
 	"strings"
 	"time"
 )
 
+//go:embed VERSION
+var versionFile string
+
+var versionLabel = "v" + strings.TrimSpace(versionFile)
+
+//go:embed app-icon.png
+var appIcon []byte
+var brandImage, _ = ui.DecodeImage(appIcon)
+var surface = ui.Hex("#ffffff")
 var paper = ui.Hex("#f6f8fc")
 var sidebar = ui.Hex("#f0f3f9")
 var tint = ui.Hex("#e8efff")
@@ -22,7 +34,7 @@ var palette = func() *ui.Theme {
 
 func muted(c *ui.Context, s string) { ui.Text(c, s).FontSize(13).TextColor(palette.TextMuted) }
 func card(c *ui.Context, children func()) {
-	ui.Column(c).FillWidth().Background(ui.Hex("#ffffff")).Border(1, palette.Border).Radius(14).Padding(18, 22).Gap(10).Children(children)
+	ui.Column(c).FillWidth().Background(surface).Border(1, palette.Border).Radius(8).Padding(18, 22).Gap(10).Children(children)
 }
 func heading(c *ui.Context, s string) { ui.Text(c, s).FontSize(19).Bold() }
 func (a *workspace) edit(add bool) {
@@ -54,8 +66,11 @@ func (a *workspace) view(c *ui.Context) {
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Width(232).Shrink(0).Padding(18).Gap(12).Background(sidebar).Children(func() {
 			ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Size(36, 36).Radius(9).Background(palette.Accent).Center().Children(func() { ui.Text(c, "G").Bold().FontSize(20).TextColor(ui.Hex("#ffffff")) })
-				ui.Text(c, "GeekOCTunnel").Bold().FontSize(18)
+				ui.Image(c, brandImage).Size(32, 32)
+				ui.Column(c).Gap(1).Children(func() {
+					ui.Text(c, "GeekOCTunnel").Bold().FontSize(18)
+					ui.Text(c, versionLabel).FontSize(12).TextColor(palette.TextMuted)
+				})
 			})
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Textf(c, "服务器  %d", len(a.profiles)).Grow(1).TextColor(palette.TextMuted)
@@ -93,12 +108,12 @@ func (a *workspace) view(c *ui.Context) {
 			if ui.Button(c, "导出配置").FillWidth().Disabled(len(a.profiles) == 0).Clicked() {
 				a.page = "export"
 			}
-			muted(c, "配置仅保存在本机")
+
 		})
 		ui.Scroll(c).Grow(1).MinWidth(0).Background(paper).Children(func() {
 			ui.Column(c).FillWidth().Padding(24, 28).Gap(14).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Textf(c, "工作空间   ›   已连接 %d 台", connected).Grow(1).TextColor(palette.TextMuted)
+					ui.Textf(c, "已连接 %d 台", connected).Grow(1).TextColor(palette.TextMuted)
 					if ui.Button(c, "断开全部").Disabled(active == 0).Clicked() {
 						for _, s := range a.sessions {
 							a.stop(s)
@@ -122,16 +137,13 @@ func (a *workspace) view(c *ui.Context) {
 					a.formView(c)
 					return
 				}
-				ui.Text(c, "连接，从这里开始。").FontSize(26).Bold()
-				muted(c, "管理你的服务器，访问需要的网络。")
 				card(c, func() {
 					ui.Row(c).Children(func() {
 						ui.Text(c, "●  "+explain(s.state)).TextColor(palette.Accent).Grow(1)
-						muted(c, "OPENCONNECT")
+
 					})
 					ui.Divider(c)
 					ui.Row(c).Gap(18).AlignItems(ui.Center).Children(func() {
-						ui.Column(c).Size(68, 68).Radius(34).Background(tint).Center().Children(func() { ui.Text(c, "⏻").FontSize(32).TextColor(palette.Accent) })
 						ui.Column(c).Grow(1).Gap(6).Children(func() {
 							if p == nil {
 								heading(c, "添加第一个服务器")
@@ -177,44 +189,63 @@ func (a *workspace) view(c *ui.Context) {
 						ui.Text(c, s.problem).TextColor(palette.Danger)
 					}
 				})
-				card(c, func() {
-					heading(c, "连接信息")
-					if s.net.Address == "" {
-						muted(c, "连接后显示隧道地址、DNS 和路由。")
-						return
-					}
-					if s.state != "connected" {
-						muted(c, "上次连接快照")
-					}
-					for _, row := range [][2]string{{"登录用户名", s.net.Username}, {"隧道 IPv4", s.net.Address}, {"VPN 网关 IP", s.net.Gateway}, {"传输方式", s.net.Transport}, {"网卡名称", s.net.AdapterName}, {"MTU", fmt.Sprint(s.net.MTU)}, {"下发 DNS", strings.Join(s.net.DNS, ", ")}} {
-						detail(c, row[0], row[1])
-					}
-					for _, r := range s.net.Routes {
-						detail(c, "隧道路由", r.Destination)
-					}
-				})
-				card(c, func() {
-					ui.Row(c).Children(func() {
-						ui.Textf(c, "连接日志  %d", len(s.logs)).Bold().Grow(1)
-						if ui.Button(c, "清空").Disabled(len(s.logs) == 0).Clicked() {
-							s.logs = nil
+				ui.Row(c).Gap(8).Children(func() {
+					for _, tab := range []string{"连接信息", "连接日志", "服务器详情"} {
+						button := ui.Button(c, tab)
+						if a.section == tab || a.section == "" && tab == "连接信息" {
+							button.Background(tint).TextColor(palette.Accent)
 						}
-					})
-					if len(s.logs) == 0 {
-						muted(c, "等待连接事件")
-					}
-					for i := len(s.logs) - 1; i >= 0; i-- {
-						muted(c, s.logs[i])
+						if button.Clicked() {
+							a.section = tab
+						}
 					}
 				})
-				if p != nil {
+				switch a.section {
+				case "", "连接信息":
 					card(c, func() {
-						heading(c, "服务器详情")
-						detail(c, "地址", p.Server)
-						if ui.Button(c, "删除服务器").Disabled(s.id != "").Clicked() {
-							a.page = "delete"
+						heading(c, "连接信息")
+						if s.net.Address == "" {
+							muted(c, "连接后显示隧道地址、DNS 和路由。")
+							return
+						}
+						if s.state != "connected" {
+							muted(c, "上次连接快照")
+						}
+						for _, row := range [][2]string{{"登录用户名", s.net.Username}, {"隧道 IPv4", s.net.Address}, {"VPN 网关 IP", s.net.Gateway}, {"传输方式", s.net.Transport}, {"网卡名称", s.net.AdapterName}, {"MTU", fmt.Sprint(s.net.MTU)}, {"下发 DNS", strings.Join(s.net.DNS, ", ")}} {
+							detail(c, row[0], row[1])
+						}
+						for _, r := range s.net.Routes {
+							detail(c, "隧道路由", r.Destination)
 						}
 					})
+				case "连接日志":
+					card(c, func() {
+						ui.Row(c).Children(func() {
+							ui.Textf(c, "连接日志  %d", len(s.logs)).Bold().Grow(1)
+							if ui.Button(c, "复制日志").Disabled(len(s.logs) == 0).Clicked() {
+								mygo.Clipboard.WriteText(strings.Join(s.logs, "\n"))
+							}
+							if ui.Button(c, "清空").Disabled(len(s.logs) == 0).Clicked() {
+								s.logs = nil
+							}
+						})
+						if len(s.logs) == 0 {
+							muted(c, "等待连接事件")
+						}
+						for i := len(s.logs) - 1; i >= 0; i-- {
+							muted(c, s.logs[i])
+						}
+					})
+				case "服务器详情":
+					if p != nil {
+						card(c, func() {
+							heading(c, "服务器详情")
+							detail(c, "地址", p.Server)
+							if ui.Button(c, "删除服务器").Disabled(s.id != "").Clicked() {
+								a.page = "delete"
+							}
+						})
+					}
 				}
 			})
 		})
@@ -255,17 +286,60 @@ func (a *workspace) formView(c *ui.Context) {
 			ui.TextInput(c, &a.form.Name).Label("名称").FillWidth()
 			muted(c, "服务器地址")
 			ui.TextInput(c, &a.form.Server).Label("服务器地址").Placeholder("vpn.example.com:443").FillWidth()
+			if runtime.GOOS != "darwin" {
+				muted(c, "网卡名称（留空使用默认名称）")
+				ui.TextInput(c, &a.form.Adapter).Label("网卡名称").FillWidth()
+				if runtime.GOOS == "windows" {
+					muted(c, "网络类别")
+					category := map[string]string{"private": "专用网络"}[a.form.Category]
+					if category == "" {
+						category = "公共网络"
+					}
+					ui.Select(c, &category, []string{"公共网络", "专用网络"})
+					if category == "专用网络" {
+						a.form.Category = "private"
+					} else {
+						a.form.Category = "public"
+					}
+				}
+			}
 			ui.Checkbox(c, &a.form.UDP, "启用 UDP / DTLS")
 			if ui.PrimaryButton(c, "保存").Clicked() {
 				a.saveProfile()
 			}
 		case "settings":
 			heading(c, "连接设置")
+			ui.Checkbox(c, &a.draft.DebugMode, "调试日志（脱敏，下次连接生效）")
 			ui.Checkbox(c, &a.draft.AutoReconnect, "临时网络故障时自动重连")
 			ui.Checkbox(c, &a.draft.IgnoreCertificateErrors, "忽略服务器证书错误（不推荐）")
-			muted(c, "设置在下一次连接时生效")
+			if runtime.GOOS != "darwin" {
+				ui.Divider(c)
+				heading(c, "窗口与托盘")
+				ui.Checkbox(c, &a.draft.LightweightMode, fmt.Sprintf("极简模式 · 收起 %d 秒后释放窗口", a.draft.LightweightDelaySeconds))
+				ui.Checkbox(c, &a.draft.MinimizeToTray, "最小化到托盘")
+				muted(c, "关闭窗口时")
+				options := map[string]string{"ask": "每次询问", "tray": "收起到托盘", "exit": "退出程序"}
+				label := options[a.draft.CloseBehavior]
+				ui.Select(c, &label, []string{"每次询问", "收起到托盘", "退出程序"})
+				for key, text := range options {
+					if text == label {
+						a.draft.CloseBehavior = key
+					}
+				}
+			}
+			muted(c, "连接设置在下一次连接时生效")
 			if ui.PrimaryButton(c, "保存设置").Clicked() {
 				a.saveSettings()
+			}
+		case "close":
+			heading(c, "关闭窗口")
+			if ui.Button(c, "收起到托盘").Clicked() {
+				a.page = ""
+				a.hide()
+			}
+			if ui.Button(c, "退出程序").Clicked() {
+				a.page = ""
+				mygo.App.Quit()
 			}
 		case "import":
 			heading(c, "导入并替换配置")
@@ -338,7 +412,7 @@ func (a *workspace) challengeForm(c *ui.Context, s *sessionView) {
 				}
 			}
 		}
-		ui.Checkbox(c, &s.remember, "将登录信息保存到系统钥匙串")
+		ui.Checkbox(c, &s.remember, "将登录信息保存到系统凭据库")
 		if ui.PrimaryButton(c, "登录").Clicked() {
 			a.reply(s, true)
 			return
