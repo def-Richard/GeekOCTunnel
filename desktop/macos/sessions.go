@@ -7,8 +7,6 @@ import (
 	"github.com/egoist/mygo"
 )
 
-var vpnEvent = mygo.NewEvent[string]("vpn-event")
-
 // The library is kept loaded for the lifetime of the MyGo application.
 type sessionBridge struct {
 	command func(bool, []byte, uintptr) string
@@ -27,7 +25,7 @@ func loadSessions(path string) (sessionBridge, error) {
 	purego.RegisterLibFunc(&b.next, lib, "geekoc_session_next")
 	return b, nil
 }
-func (b *sessionBridge) forward(window *mygo.Window) {
+func (b *sessionBridge) forward(window *mygo.Window, receive func(envelope)) {
 	buf := make([]byte, 128*1024)
 	for {
 		n := b.next(buf, uintptr(len(buf)))
@@ -38,7 +36,10 @@ func (b *sessionBridge) forward(window *mygo.Window) {
 		if n < 0 {
 			return
 		}
-		vpnEvent.Emit(window, string(buf[:n]))
+		var message envelope
+		if json.Unmarshal(buf[:n], &message) == nil {
+			window.Update(func() { receive(message) })
+		}
 	}
 }
 func (d *Desktop) Start(id, profile string, prompt, reconnect, ignoreCert bool) error {

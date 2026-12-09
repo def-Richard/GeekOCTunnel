@@ -157,4 +157,4 @@ use the higher of that version and Android's VERSION_NAME.
 
 ## macOS Intel package
 
-On Intel macOS, run `desktop/Build-macOS.sh` with CMake, Node/npm, Go and Rust on `PATH`. Set `SDK_PREFIX` to the Qt 6 and dependency prefix, `OPENCONNECT_INCLUDE_DIR` to the OpenConnect headers and `OPENCONNECT_RUNTIME` to the Intel OpenConnect 9.12 dylib built with `dependencies/openconnect-nonblocking-tls.patch`. The package version comes from `desktop/macos/VERSION`. The script runs the desktop and frontend tests and writes the versioned installer to `build/macos-intel`.
+On Intel macOS, run `desktop/Build-macOS.sh` with CMake, Go and Rust on `PATH`. Set `SDK_PREFIX` to the Qt 6 and dependency prefix, `OPENCONNECT_INCLUDE_DIR` to the OpenConnect headers and `OPENCONNECT_RUNTIME` to the Intel OpenConnect 9.12 dylib built with `dependencies/openconnect-nonblocking-tls.patch`. The package version comes from `desktop/macos/VERSION`. The script runs the desktop and native GUI tests and writes the versioned installer to `build/macos-intel`.
