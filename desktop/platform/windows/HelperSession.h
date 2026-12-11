@@ -105,10 +105,10 @@ public:
         if (process_.valid()) {
             if (started_) {
                 Reply response;
-                clean = transfer(control_.get(), false, &response, sizeof(response), ioStop_.get(), 10000)
+                clean = transfer(control_.get(), false, &response, sizeof(response), ioStop_.get(), 22000)
                     && response.magic == Magic && response.phase == 2 && response.error == 0;
             }
-            if (WaitForSingleObject(process_.get(), 10000) != WAIT_OBJECT_0) clean = false;
+            if (WaitForSingleObject(process_.get(), 22000) != WAIT_OBJECT_0) clean = false;
             else if (adapter_.Value) {
                 // A lost final pipe reply is recoverable once the helper exited and its interface is gone.
                 clean = interfaceRemovalStatus(adapter_) == NO_ERROR;

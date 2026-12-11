@@ -6,7 +6,7 @@ A shared C++ core handles the VPN protocol; a separately authorized helper
 configures the operating system's temporary tunnel interface.
 
 **Desktop: IPv4 split tunnels, up to eight independent servers.** Download the
-[Windows/Linux release](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.29).
+[Windows/Linux release](https://github.com/def-Richard/GeekOCTunnel/releases/tag/desktop-v0.1.30).
 See the [Windows validation report](../doc/DESKTOP_WINDOWS_DIAGNOSTICS.md) for measured
 results and the [roadmap](../doc/NEXT_CROSS_PLATFORM_PLAN.md) for later work.
 

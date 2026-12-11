@@ -15,11 +15,11 @@ private slots:
         info.mtu=1400; info.split_includes=&v6; info.split_excludes=&excluded;
         info.dns[0]="2001:db8::53"; info.dns[1]="203.0.113.53";
         PlanDiagnostics diag; auto plan=ipv4Plan(info,diag);
-        QVERIFY(valid(plan)); QCOMPARE(plan.routeCount,2u); QCOMPARE(plan.dnsCount,1u); QCOMPARE(diag.included,1u);
+        QVERIFY(valid(plan)); QCOMPARE(plan.routeCount,2u); QCOMPARE(plan.excludeCount,0u); QCOMPARE(plan.dnsCount,1u); QCOMPARE(diag.included,1u);
         QVERIFY(diag.offeredV6); QCOMPARE(diag.skippedDns,1); QCOMPARE(diag.skippedExcludes,1); QCOMPARE(diag.skippedRoutes,1);
         const auto reason=[&]()->QByteArray{try {PlanDiagnostics d; ipv4Plan(info,d);return {};}catch(const std::runtime_error &err){return err.what();}};
         info.dns[1]=nullptr; PlanDiagnostics onlyV6Dns; QCOMPARE(ipv4Plan(info,onlyV6Dns).dnsCount,0u);
-        excluded.route="192.0.2.1/32"; QCOMPARE(reason(),"ipv4_exclude_not_supported"); info.split_excludes=nullptr;
+        excluded.route="192.0.2.1/32"; PlanDiagnostics excludeDiag; auto excludedPlan=ipv4Plan(info,excludeDiag); QCOMPARE(excludedPlan.excludeCount,1u); info.split_excludes=nullptr;
         v6.next=nullptr; QCOMPARE(reason(),"missing_ipv4_split_routes"); info.split_includes=&v4;
         v4.route="0.0.0.0/0"; QCOMPARE(reason(),"full_tunnel_not_supported");
         v4.route="198.51.100.0/24"; QCOMPARE(reason(),"route_covers_gateway");

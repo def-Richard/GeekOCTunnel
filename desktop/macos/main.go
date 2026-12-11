@@ -90,7 +90,19 @@ func main() {
 	d := &Desktop{nativeDir: dir, sessionBridge: sessions}
 	screen := newWorkspace(d)
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if screen.quitBypass {
+			if screen.tray != nil {
+				screen.tray.Destroy()
+				screen.tray = nil
+			}
+			return
+		}
+		if screen.tray != nil {
+			screen.tray.Destroy()
+			screen.tray = nil
+		}
 		if d.stopAll() {
+			screen.requestQuit()
 			e.PreventDefault()
 		}
 	})
@@ -125,7 +137,10 @@ func (a *workspace) openWindow() {
 	})
 	window.OnRestore(a.armStats)
 	window.OnClose(func(e *mygo.CloseEvent) {
-		if a.hideOnClose() || a.backend.stopAll() {
+		if a.hideOnClose() {
+			e.PreventDefault()
+		} else if a.backend.stopAll() {
+			a.requestQuit()
 			e.PreventDefault()
 		}
 	})

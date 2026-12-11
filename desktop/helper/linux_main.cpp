@@ -48,14 +48,31 @@ static void rejectConflicts(const Plan &plan) {
         const auto network=QHostAddress(parts[0]).toIPv4Address(&ok); check(ok,"route_read_failed");
         const auto prefix=parts.size()==1 ? 32u : parts[1].toUInt(&ok); check(ok && prefix<=32,"route_read_failed");
         const Route existing{network & mask(prefix),prefix};
+        bool excluded=false;
+        for(uint32_t i=0;i<plan.excludeCount;++i)
+            excluded |= contains(plan.excludes[i],existing.network) || contains(existing,plan.excludes[i].network);
+        if(excluded) continue;
         for(uint32_t i=0;i<plan.routeCount;++i)
             if(contains(existing,plan.routes[i].network) || contains(plan.routes[i],existing.network)) throw PlatformError("route_conflict",EEXIST);
     }
 }
+static QString physicalRoute(const Route &route, const QString &current) {
+    const auto document=QJsonDocument::fromJson(run("/usr/sbin/ip",{"-j","-4","route","show","table","main"}));
+    QString selected; int selectedPrefix=-1, selectedMetric=INT_MAX;
+    for (const auto &value : document.array()) {
+        const auto object=value.toObject(); const auto dev=object.value("dev").toString();
+        if (dev.isEmpty() || dev == current) continue;
+        const auto destination=object.value("dst").toString(); const auto parts=destination.isEmpty() ? QStringList{"0.0.0.0","0"} : destination.split('/');
+        bool ok=false; const auto network=QHostAddress(parts[0]).toIPv4Address(&ok); if(!ok) continue;
+        const auto prefix=parts.size()==1 ? 32u : parts[1].toUInt(&ok); if(!ok || prefix>32 || !contains(Route{network & mask(prefix),prefix},route.network)) continue;
+        const auto metric=object.value("metric").toInt(0); if(prefix>selectedPrefix || (prefix==selectedPrefix && metric<selectedMetric)){selected=dev;selectedPrefix=int(prefix);selectedMetric=metric;}
+    }
+    return selected;
+}
 
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv); signal(SIGPIPE,SIG_IGN);
-    Handle control,tun; Reply reply; QString name; bool created=false, dnsConfigured=false;
+    Handle control,tun; Reply reply; QString name; QStringList bypassRoutes; bool created=false, dnsConfigured=false;
     try {
         check(geteuid()==0 && argc==5 && std::string(argv[1])=="--parent" && std::string(argv[3])=="--session","invalid_arguments");
         bool ok=false; const auto parent=QString::fromLatin1(argv[2]).toInt(&ok);
@@ -112,6 +129,11 @@ int main(int argc,char **argv) {
         run("/usr/sbin/ip",{"link","set","dev",name,"alias",QString::fromLatin1(marker),"mtu",QString::number(plan.mtu),"up"});
         for(uint32_t i=0;i<plan.routeCount;++i)
             run("/usr/sbin/ip",{"route","add",QHostAddress(plan.routes[i].network).toString()+"/"+QString::number(plan.routes[i].prefix),"dev",name,"metric","50"});
+        for(uint32_t i=0;i<plan.excludeCount;++i) {
+            const auto dev=physicalRoute(plan.excludes[i],name); check(!dev.isEmpty(),"exclude_route_unavailable");
+            const auto route=QHostAddress(plan.excludes[i].network).toString()+"/"+QString::number(plan.excludes[i].prefix);
+            run("/usr/sbin/ip",{"route","add",route,"dev",dev,"metric","200"}); bypassRoutes.append(route);
+        }
         if(plan.dnsCount) {
             const auto link=QString::number(index);
             QStringList servers{"dns",link}; for(uint32_t i=0;i<plan.dnsCount;++i) servers.append(QHostAddress(plan.dns[i]).toString());
@@ -137,6 +159,7 @@ int main(int argc,char **argv) {
       catch(...) { reply.error=EIO; }
     bool clean=true;
     if(created) {
+        for(const auto &route:bypassRoutes){try{run("/usr/sbin/ip",{"route","del",route});}catch(...){clean=false;}}
         if(dnsConfigured) { try { run("/usr/bin/resolvectl",{"revert",QString::number(reply.luid)}); } catch(...) { /* Removing the link also removes its resolved configuration. */ } }
         tun.reset();
         // An injected TUN fd is caller-owned. Wait for Core to close its copy too.

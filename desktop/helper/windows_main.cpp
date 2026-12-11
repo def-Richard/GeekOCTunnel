@@ -95,8 +95,17 @@ static Handle connectPipe(const std::wstring &name, DWORD parent) {
 struct Network {
     NET_LUID luid{};
     std::vector<MIB_IPFORWARD_ROW2> routes;
-    ~Network() { for (auto i = routes.rbegin(); i != routes.rend(); ++i) DeleteIpForwardEntry2(&*i); }
+    std::vector<MIB_IPFORWARD_ROW2> bypassRoutes;
+    ~Network() { for (auto i = bypassRoutes.rbegin(); i != bypassRoutes.rend(); ++i) DeleteIpForwardEntry2(&*i); for (auto i = routes.rbegin(); i != routes.rend(); ++i) DeleteIpForwardEntry2(&*i); }
     void configure(const Plan &plan) {
+        std::vector<std::pair<Route, MIB_IPFORWARD_ROW2>> bypass;
+        for (uint32_t i = 0; i < plan.excludeCount; ++i) {
+            PMIB_IPFORWARD_TABLE2 table=nullptr; auto status=GetIpForwardTable2(AF_INET,&table); if(status!=NO_ERROR) throw WinError("exclude_route_unavailable",status);
+            bool found=false; MIB_IPFORWARD_ROW2 best{}; UINT8 bestPrefix=0; ULONG bestMetric=0xffffffffu;
+            for(ULONG rowIndex=0;rowIndex<table->NumEntries;++rowIndex){const auto &row=table->Table[rowIndex];if(!row.DestinationPrefix.PrefixLength||row.InterfaceLuid.Value==luid.Value)continue;Route route{ntohl(row.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr),row.DestinationPrefix.PrefixLength};if(!contains(route,plan.excludes[i].network)||found&&(route.prefix<bestPrefix||route.prefix==bestPrefix&&row.Metric>=bestMetric))continue;best=row;bestPrefix=route.prefix;bestMetric=row.Metric;found=true;}
+            FreeMibTable(table); if(!found) throw WinError("exclude_route_unavailable",ERROR_NOT_FOUND);
+            bypass.push_back({plan.excludes[i], best});
+        }
         MIB_IPINTERFACE_ROW ipInterface{}; InitializeIpInterfaceEntry(&ipInterface);
         ipInterface.Family = AF_INET; ipInterface.InterfaceLuid = luid;
         auto error = GetIpInterfaceEntry(&ipInterface); if (error) throw WinError("interface_read_failed", error);
@@ -118,6 +127,18 @@ struct Network {
             route.NextHop.Ipv4.sin_family = AF_INET; route.Metric = 5; route.Protocol = MIB_IPPROTO_NETMGMT;
             error = CreateIpForwardEntry2(&route); if (error) throw WinError("route_config_failed", error);
             routes.push_back(route);
+        }
+        for (const auto &[excluded, best] : bypass) {
+            if (best.InterfaceLuid.Value == luid.Value) throw WinError("exclude_route_unavailable", ERROR_NOT_FOUND);
+            MIB_IPFORWARD_ROW2 bypass{}; InitializeIpForwardEntry(&bypass);
+            bypass.InterfaceLuid = best.InterfaceLuid;
+            bypass.DestinationPrefix.Prefix.Ipv4.sin_family = AF_INET;
+            bypass.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr = htonl(excluded.network);
+            bypass.DestinationPrefix.PrefixLength = static_cast<UINT8>(excluded.prefix);
+            bypass.NextHop = best.NextHop; bypass.Metric = 200; bypass.Protocol = MIB_IPPROTO_NETMGMT;
+            auto status = CreateIpForwardEntry2(&bypass);
+            if (status != NO_ERROR && status != ERROR_OBJECT_ALREADY_EXISTS) throw WinError("exclude_route_config_failed", status);
+            if (status == NO_ERROR) bypassRoutes.push_back(bypass);
         }
         if (plan.dnsCount) {
             std::wstring servers;
@@ -142,6 +163,10 @@ static void rejectConflicts(const Plan &plan) {
         const auto &row = table->Table[i];
         if (!row.DestinationPrefix.PrefixLength) continue;
         Route existing{ntohl(row.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr), row.DestinationPrefix.PrefixLength};
+        bool excluded = false;
+        for (uint32_t j = 0; j < plan.excludeCount; ++j)
+            excluded |= contains(plan.excludes[j], existing.network) || contains(existing, plan.excludes[j].network);
+        if (excluded) continue;
         for (uint32_t j = 0; j < plan.routeCount; ++j)
             conflict |= contains(existing, plan.routes[j].network) || contains(plan.routes[j], existing.network);
     }
@@ -190,7 +215,7 @@ int wmain(int argc, wchar_t **argv) {
         NetworkSetupLock setupLock;
         const auto guid = adapterGuid(userSid, request);
         for (unsigned i=0; nameInUseByProfile(name,guid); ++i) {
-            if (i==25) throw WinError("previous_adapter_busy",ERROR_BUSY);
+            if (i==100) throw WinError("previous_adapter_busy",ERROR_BUSY);
             Sleep(200);
         }
         rejectConflicts(plan);
@@ -211,7 +236,7 @@ int wmain(int argc, wchar_t **argv) {
                 if (error!=ERROR_DUP_NAME && error!=ERROR_ALREADY_EXISTS && error!=ERROR_OBJECT_ALREADY_EXISTS)
                     throw WinError("adapter_create_failed",error);
                 nameInUseByProfile(name,guid);
-                if (attempt==3) throw WinError("previous_adapter_busy",error);
+                if (attempt==12) throw WinError("previous_adapter_busy",error);
                 Sleep(250 * (attempt+1));
             }
             Network network; api<WINTUN_GET_ADAPTER_LUID_FUNC>(module, "WintunGetAdapterLUID")(adapter.get(), &network.luid);

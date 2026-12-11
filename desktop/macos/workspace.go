@@ -44,6 +44,7 @@ type network struct {
 	MTU                                                                         int
 	DNS                                                                         []string
 	Routes                                                                      []struct{ Destination, Source string }
+	Excludes                                                                    []struct{ Destination, Source string }
 }
 type field struct {
 	Name, Label, Type string
@@ -110,6 +111,9 @@ type workspace struct {
 	configFile                       string
 	tray                             *mygo.Tray
 	trayStatus                       string
+	quitRequested                    bool
+	quitBypass                       bool
+	quitTimer                        *time.Timer
 	releaseEpoch                     uint64
 	releaseTimer                     *time.Timer
 	section                          string
@@ -304,6 +308,30 @@ func (a *workspace) stop(s *sessionView) {
 		s.challenge = nil
 	}
 }
+func (a *workspace) requestQuit() {
+	if a.backend.stopAll() {
+		a.quitRequested = true
+		if a.quitTimer != nil {
+			a.quitTimer.Stop()
+		}
+		a.quitTimer = time.AfterFunc(25*time.Second, func() { mygo.RunOnMain(a.forceQuit) })
+		return
+	}
+	a.forceQuit()
+}
+func (a *workspace) forceQuit() {
+	a.quitRequested = false
+	a.quitBypass = true
+	if a.quitTimer != nil {
+		a.quitTimer.Stop()
+		a.quitTimer = nil
+	}
+	if a.tray != nil {
+		a.tray.Destroy()
+		a.tray = nil
+	}
+	mygo.App.Quit()
+}
 func (a *workspace) armStats() {
 	if a.window == nil || a.stats != nil || (a.window.IsMinimized() || !a.window.IsVisible()) {
 		return
@@ -421,6 +449,12 @@ func (a *workspace) receive(m envelope) {
 	}
 	if e.Event == "state" || e.Event == "ended" || e.Event == "error" {
 		a.refreshTray()
+	}
+	if e.Event == "ended" && a.quitRequested {
+		active, _ := a.activeCount()
+		if active == 0 {
+			a.forceQuit()
+		}
 	}
 	a.armStats()
 }

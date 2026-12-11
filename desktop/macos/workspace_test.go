@@ -116,3 +116,22 @@ func TestDetailNavigation(t *testing.T) {
 		t.Fatal("settings did not return to connection")
 	}
 }
+func TestConnectionInfoShowsTwoColumnsAndExcludes(t *testing.T) {
+	a := newWorkspace(&Desktop{})
+	a.profiles = []profile{{ID: "demo", Name: "测试服务器", Server: "vpn.example.test"}}
+	a.selected = "demo"
+	a.revision = "1"
+	s := a.session("demo")
+	s.id = "session"
+	s.state = "connected"
+	s.net = network{Address: "192.0.2.10", Gateway: "192.0.2.1", Username: "tester", DNS: []string{"192.0.2.53"}, Routes: []struct{ Destination, Source string }{{"10.0.0.0/8", "server"}}, Excludes: []struct{ Destination, Source string }{{"10.20.0.0/16", "exclude"}}}
+	v := ui.NewTester(a.view, 1000, 700)
+	if !v.HasText("隧道") || !v.HasText("路由与 DNS") || !v.HasText("绕行路由") || !v.HasText("10.20.0.0/16") {
+		t.Fatal(v.Texts())
+	}
+}
+
+func TestQuitRequestWithoutSessions(t *testing.T) {
+	a := newWorkspace(&Desktop{sessionBridge: sessionBridge{stopAll: func() bool { return false }}})
+	a.requestQuit()
+}

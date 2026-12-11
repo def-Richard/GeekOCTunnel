@@ -203,7 +203,10 @@ func (a *workspace) view(c *ui.Context) {
 				switch a.section {
 				case "", "连接信息":
 					card(c, func() {
-						heading(c, "连接信息")
+						ui.Row(c).AlignItems(ui.Center).Children(func() {
+							heading(c, "连接信息")
+							muted(c, "IPv4 分流")
+						})
 						if s.net.Address == "" {
 							muted(c, "连接后显示隧道地址、DNS 和路由。")
 							return
@@ -211,12 +214,26 @@ func (a *workspace) view(c *ui.Context) {
 						if s.state != "connected" {
 							muted(c, "上次连接快照")
 						}
-						for _, row := range [][2]string{{"登录用户名", s.net.Username}, {"隧道 IPv4", s.net.Address}, {"VPN 网关 IP", s.net.Gateway}, {"传输方式", s.net.Transport}, {"网卡名称", s.net.AdapterName}, {"MTU", fmt.Sprint(s.net.MTU)}, {"下发 DNS", strings.Join(s.net.DNS, ", ")}} {
-							detail(c, row[0], row[1])
-						}
-						for _, r := range s.net.Routes {
-							detail(c, "隧道路由", r.Destination)
-						}
+						ui.Row(c).Gap(12).AlignItems(ui.Stretch).Children(func() {
+							infoGroup(c, "隧道", [][2]string{
+								{"登录用户名", s.net.Username}, {"隧道 IPv4", s.net.Address},
+								{"VPN 网关 IP", s.net.Gateway}, {"传输方式", s.net.Transport},
+								{"网卡名称", s.net.AdapterName}, {"MTU", fmt.Sprint(s.net.MTU)},
+							})
+							ui.Column(c).Grow(1).Gap(8).Background(surface).Border(1, palette.Border).Radius(8).Padding(14, 16).Children(func() {
+								heading(c, "路由与 DNS")
+								detail(c, "下发 DNS", strings.Join(s.net.DNS, ", "))
+								for _, r := range s.net.Routes {
+									detail(c, "隧道路由", r.Destination)
+								}
+								for _, r := range s.net.Excludes {
+									detail(c, "绕行路由", r.Destination)
+								}
+								if len(s.net.Excludes) > 0 {
+									muted(c, fmt.Sprintf("%d 条绕行路由保持在当前 VPN 外", len(s.net.Excludes)))
+								}
+							})
+						})
 					})
 				case "连接日志":
 					card(c, func() {
@@ -253,6 +270,14 @@ func (a *workspace) view(c *ui.Context) {
 }
 func metric(c *ui.Context, label, value string) {
 	ui.Column(c).Grow(1).Gap(4).Children(func() { muted(c, label); ui.Text(c, value).Bold() })
+}
+func infoGroup(c *ui.Context, title string, rows [][2]string) {
+	ui.Column(c).Grow(1).Gap(8).Background(surface).Border(1, palette.Border).Radius(8).Padding(14, 16).Children(func() {
+		heading(c, title)
+		for _, row := range rows {
+			detail(c, row[0], row[1])
+		}
+	})
 }
 func detail(c *ui.Context, k, v string) {
 	if v == "" {

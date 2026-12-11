@@ -31,7 +31,7 @@ inline DWORD interfaceRemovalStatus(NET_LUID luid) {
         return found ? ERROR_BUSY : NO_ERROR;
 }
 inline DWORD waitForInterfaceRemoval(NET_LUID luid) {
-    for (int attempt = 0; attempt < 100; ++attempt) {
+    for (int attempt = 0; attempt < 400; ++attempt) {
         const DWORD status = interfaceRemovalStatus(luid);
         if (status != ERROR_BUSY) return status;
         Sleep(50);

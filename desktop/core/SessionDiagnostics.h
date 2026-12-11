@@ -19,14 +19,16 @@ inline bool authenticationRejected(const char *error, const char *message) {
 }
 inline QJsonObject networkDetails(const Plan &plan, uint32_t serverRoutes) {
     if (!valid(plan) || serverRoutes > plan.routeCount) return {};
-    QJsonArray routes, dns;
+    QJsonArray routes, excludes, dns;
     for (uint32_t i = 0; i < plan.routeCount; ++i)
         routes.append(QJsonObject{{"destination", QHostAddress(plan.routes[i].network).toString() + '/' + QString::number(plan.routes[i].prefix)},
                                   {"source", i < serverRoutes ? "server" : "dns"}});
     for (uint32_t i = 0; i < plan.dnsCount; ++i) dns.append(QHostAddress(plan.dns[i]).toString());
+    for (uint32_t i = 0; i < plan.excludeCount; ++i)
+        excludes.append(QJsonObject{{"destination", QHostAddress(plan.excludes[i].network).toString() + '/' + QString::number(plan.excludes[i].prefix)}, {"source", "exclude"}});
     return {{"address", QHostAddress(plan.address).toString()}, {"prefix", int(plan.prefix)},
             {"gateway", QHostAddress(plan.gateway).toString()}, {"mtu", int(plan.mtu)},
-            {"transport", "TLS / TCP"}, {"routes", routes}, {"dns", dns}};
+            {"transport", "TLS / TCP"}, {"routes", routes}, {"excludes", excludes}, {"dns", dns}};
 }
 inline const char *certificateIssue(std::string_view reason) {
     if (reason == "certificate expired") return "certificate_expired";

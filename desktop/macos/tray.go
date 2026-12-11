@@ -52,7 +52,7 @@ func (a *workspace) installTray() {
 	if runtime.GOOS == "darwin" {
 		return
 	}
-	menu := mygo.NewMenu([]*mygo.MenuItem{{Label: "打开 GeekOCTunnel", Click: func(*mygo.MenuItem, *mygo.Window) { a.show() }}, {Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }}})
+	menu := mygo.NewMenu([]*mygo.MenuItem{{Label: "打开 GeekOCTunnel", Click: func(*mygo.MenuItem, *mygo.Window) { a.show() }}, {Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { a.requestQuit() }}})
 	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "GeekOCTunnel", Menu: menu})
 	if err != nil {
 		return

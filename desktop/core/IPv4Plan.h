@@ -33,15 +33,17 @@ inline Plan ipv4Plan(const oc_ip_info &info, PlanDiagnostics &diag) {
     plan.gateway = gateway.toIPv4Address();
     check(info.mtu >= 576 && info.mtu <= 1500, "unsupported_tunnel_mtu");
     plan.mtu = info.mtu;
-    const auto addRoute = [&](uint32_t ip, uint32_t prefix) {
+    const auto addRoute = [&](uint32_t ip, uint32_t prefix, bool exclude) {
         check(prefix != 0, "full_tunnel_not_supported");
         Route next{ip & mask(prefix), prefix};
         check(unicast(next.network), "invalid_route_network");
         check(!contains(next, plan.gateway), "route_covers_gateway");
-        for (uint32_t i=0; i<plan.routeCount; ++i)
-            if (plan.routes[i].network==next.network && plan.routes[i].prefix==prefix) return;
-        check(plan.routeCount < MaxRoutes, "too_many_routes");
-        plan.routes[plan.routeCount++] = next;
+        auto *routes = exclude ? plan.excludes : plan.routes;
+        auto &count = exclude ? plan.excludeCount : plan.routeCount;
+        for (uint32_t i=0; i<count; ++i)
+            if (routes[i].network==next.network && routes[i].prefix==prefix) return;
+        check(count < MaxRoutes, "too_many_routes");
+        routes[count++] = next;
     };
     for (bool exclude : {true, false}) {
         for (auto *r = exclude ? info.split_excludes : info.split_includes; r; r=r->next) {
@@ -56,7 +58,6 @@ inline Plan ipv4Plan(const oc_ip_info &info, PlanDiagnostics &diag) {
                 continue;
             }
             check(ip.protocol()==QAbstractSocket::IPv4Protocol, exclude ? "invalid_exclude_format" : "invalid_route_address");
-            check(!exclude, "ipv4_exclude_not_supported");
             if (!numeric) {
                 const QHostAddress netmask(parts[1]);
                 check(netmask.protocol()==QAbstractSocket::IPv4Protocol, "invalid_route_mask");
@@ -65,7 +66,7 @@ inline Plan ipv4Plan(const oc_ip_info &info, PlanDiagnostics &diag) {
                 check(bits==mask(prefix), "invalid_route_mask");
             }
             check(prefix<=32, "invalid_ipv4_prefix");
-            addRoute(ip.toIPv4Address(),prefix);
+            addRoute(ip.toIPv4Address(),prefix,exclude);
         }
     }
     check(info.split_includes, "full_tunnel_not_supported");
@@ -79,7 +80,7 @@ inline Plan ipv4Plan(const oc_ip_info &info, PlanDiagnostics &diag) {
         plan.dns[plan.dnsCount++]=v4;
         bool routed=false;
         for (uint32_t i=0;i<plan.routeCount;++i) routed |= contains(plan.routes[i],v4);
-        if (!routed) addRoute(v4,32);
+        if (!routed) addRoute(v4,32,false);
     }
     return plan;
 }

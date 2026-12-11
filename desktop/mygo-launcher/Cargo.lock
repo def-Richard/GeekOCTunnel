@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "geekoctunnel-portable"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "flate2",
  "sha2",

@@ -351,6 +351,10 @@ struct Session {
                 failureCode.clear();
                 const auto plan = networkPlan();
                 auto details=networkDetails(plan, serverRouteCount);
+                QJsonArray excludes;
+                for (uint32_t i=0; i<plan.excludeCount; ++i)
+                    excludes.append(QJsonObject{{"destination", QString("%1/%2").arg(QHostAddress(plan.excludes[i].network).toString()).arg(plan.excludes[i].prefix)}, {"source", "exclude"}});
+                details.insert("excludes", excludes);
                 const auto alias = systemAdapterName(profile);
                 details.insert("adapterName",alias);
                 const auto profileKey = QCryptographicHash::hash(credentialTarget.toUtf8(), QCryptographicHash::Sha256);
