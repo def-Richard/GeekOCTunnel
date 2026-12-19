@@ -1,0 +1,14 @@
+[package]
+name = "geekoctunnel-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+geekoctunnel-contracts = { path = "../contracts" }
+geekoctunnel-core = { path = "../core" }
+gpui.workspace = true
+
+[package.metadata.windows]
+subsystem = "windows"
+

@@ -158,15 +158,17 @@ func (a *workspace) view(c *ui.Context) {
 								label := "连接"
 								if s.id != "" {
 									label = "断开连接"
+								} else if s.state == "failed" {
+									label = "重试连接"
 								}
-								if ui.PrimaryButton(c, label).Disabled(s.stopping || s.state == "failed").Clicked() {
+								if ui.PrimaryButton(c, label).Disabled(s.stopping).Clicked() {
 									if s.id != "" {
 										a.stop(s)
 									} else {
 										a.connect(false)
 									}
 								}
-								if ui.Button(c, "换账号连接").Disabled(s.id != "" || s.state == "failed").Clicked() {
+								if ui.Button(c, "换账号连接").Disabled(s.id != "").Clicked() {
 									a.connect(true)
 								}
 								if ui.Button(c, "编辑").Disabled(s.id != "").Clicked() {

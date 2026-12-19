@@ -357,7 +357,11 @@ struct Session {
                 details.insert("excludes", excludes);
                 const auto alias = systemAdapterName(profile);
                 details.insert("adapterName",alias);
-                const auto profileKey = QCryptographicHash::hash(credentialTarget.toUtf8(), QCryptographicHash::Sha256);
+                // The network adapter identity must survive a server-address edit. Credentials
+                // keep their server-scoped target above, while the adapter gets a profile-scoped key.
+                const auto profileKey = QCryptographicHash::hash(
+                    (QStringLiteral("GeekOCTunnel/adapter/v2/") + profile.id).toUtf8(), QCryptographicHash::Sha256);
+                const auto legacyProfileKey = QCryptographicHash::hash(credentialTarget.toUtf8(), QCryptographicHash::Sha256);
 #ifdef _WIN32
                 WindowsPlan request{plan};
                 const auto wide = alias.toStdU16String();
@@ -376,6 +380,9 @@ struct Session {
 #endif
 #ifndef __APPLE__
                 std::copy(profileKey.begin(), profileKey.end(), request.profileKey);
+#ifdef _WIN32
+                std::copy(legacyProfileKey.begin(), legacyProfileKey.end(), request.legacyProfileKey);
+#endif
 #endif
                 details.insert("username",loginUsername);
                 details.insert("certificateVerification",ignoreCertificateErrors ? "disabled" : "strict");

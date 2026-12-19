@@ -42,12 +42,12 @@ static std::wstring sid(HANDLE process) {
     wchar_t *text = nullptr; check(ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(buffer.data())->User.Sid, &text), "sid_failed");
     std::wstring result(text); LocalFree(text); return result;
 }
-static GUID adapterGuid(const std::wstring &userSid, const WindowsPlan &request) {
+static GUID adapterGuid(const std::wstring &userSid, const uint8_t *profileKey, const wchar_t *version) {
     // Keep the Windows network identity stable within the owning user and VPN profile.
-    const auto prefix = L"GeekOCTunnel/Wintun/v1/" + userSid + L"/";
+    const auto prefix = std::wstring(L"GeekOCTunnel/Wintun/") + version + L"/" + userSid + L"/";
     auto bytes = reinterpret_cast<const UCHAR *>(prefix.data());
     std::vector<UCHAR> identity(bytes, bytes + prefix.size() * sizeof(wchar_t));
-    identity.insert(identity.end(), std::begin(request.profileKey), std::end(request.profileKey));
+    identity.insert(identity.end(), profileKey, profileKey + 32);
     std::array<UCHAR, 32> digest{};
     check(BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, identity.data(), ULONG(identity.size()),
                      digest.data(), ULONG(digest.size())) == 0, "adapter_identity_failed");
@@ -57,6 +57,33 @@ static GUID adapterGuid(const std::wstring &userSid, const WindowsPlan &request)
     guid.Data4[0] = (guid.Data4[0] & 0x3f) | 0x80;
     return guid;
 }
+class AdapterLease {
+    Handle mutex_;
+    bool acquired_ = false;
+    static std::wstring name(const GUID &guid) {
+        wchar_t text[64]{};
+        check(StringFromGUID2(guid, text, std::size(text)) > 0, "adapter_identity_failed");
+        return L"Global\\GeekOCTunnel.Adapter." + std::wstring(text);
+    }
+public:
+    explicit AdapterLease(const GUID &guid) {
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &descriptor, nullptr), "adapter_lock_failed");
+        SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
+        mutex_.reset(CreateMutexW(&attributes, FALSE, name(guid).c_str()));
+        LocalFree(descriptor);
+        check(mutex_.valid(), "adapter_lock_failed");
+        const auto result = WaitForSingleObject(mutex_.get(), 0);
+        acquired_ = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
+        check(acquired_, "previous_adapter_busy");
+    }
+    ~AdapterLease() {
+        if (acquired_) ReleaseMutex(mutex_.get());
+    }
+    AdapterLease(const AdapterLease &) = delete;
+    AdapterLease &operator=(const AdapterLease &) = delete;
+};
 static HMODULE verifiedDriver(Handle &file) {
     const auto path = sibling(L"wintun.dll");
     file.reset(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -174,12 +201,30 @@ static void rejectConflicts(const Plan &plan) {
     if (conflict) throw WinError("route_conflict", ERROR_OBJECT_ALREADY_EXISTS);
 }
 
-static bool nameInUseByProfile(const std::wstring &name, const GUID &guid) {
+static bool nameInUseByProfile(const std::wstring &name, const GUID &guid, const GUID &legacyGuid) {
     GUID owner{}, none{};
     const DWORD error = interfaceNameOwner(name.c_str(),owner);
     if (error) throw WinError("interface_read_failed",error);
     if (IsEqualGUID(owner,none)) return false;
-    if (!IsEqualGUID(owner,guid)) throw WinError("adapter_name_conflict",ERROR_DUP_NAME);
+    if (!IsEqualGUID(owner,guid) && !IsEqualGUID(owner,legacyGuid))
+        throw WinError("adapter_name_conflict",ERROR_DUP_NAME);
+    return true;
+}
+static bool reclaimAdapter(const std::wstring &name, const GUID &currentGuid, const GUID &legacyGuid,
+                           WINTUN_OPEN_ADAPTER_FUNC open, WINTUN_CLOSE_ADAPTER_FUNC close,
+                           WINTUN_GET_ADAPTER_LUID_FUNC getLuid) {
+    auto existing = open(name.c_str());
+    if (!existing) return false;
+    NET_LUID luid{};
+    getLuid(existing, &luid);
+    GUID actual{};
+    const auto status = ConvertInterfaceLuidToGuid(&luid, &actual);
+    const bool ours = status == NO_ERROR
+        && (IsEqualGUID(actual, currentGuid) || IsEqualGUID(actual, legacyGuid));
+    close(existing);
+    if (!ours) throw WinError("adapter_name_conflict", ERROR_DUP_NAME);
+    const auto removal = waitForInterfaceRemoval(luid);
+    if (removal) throw WinError("previous_adapter_busy", removal);
     return true;
 }
 struct Threads {
@@ -212,15 +257,21 @@ int wmain(int argc, wchar_t **argv) {
               request.alias[geekoc::MaxAdapterName]==0 && geekoc::validAdapterName(request.alias) && request.category<=2, "invalid_network_plan");
         const std::u16string alias(request.alias);
         const std::wstring name(alias.begin(),alias.end());
+        Handle driverFile; auto module = verifiedDriver(driverFile);
+        const auto guid = adapterGuid(userSid, request.profileKey, L"v2");
+        const auto legacyGuid = adapterGuid(userSid, request.legacyProfileKey, L"v1");
+        AdapterLease adapterLease(guid);
+        const auto open = api<WINTUN_OPEN_ADAPTER_FUNC>(module, "WintunOpenAdapter");
+        const auto close = api<WINTUN_CLOSE_ADAPTER_FUNC>(module, "WintunCloseAdapter");
+        const auto getLuid = api<WINTUN_GET_ADAPTER_LUID_FUNC>(module, "WintunGetAdapterLUID");
         NetworkSetupLock setupLock;
-        const auto guid = adapterGuid(userSid, request);
-        for (unsigned i=0; nameInUseByProfile(name,guid); ++i) {
+        for (unsigned i=0;;++i) {
+            if (!nameInUseByProfile(name,guid,legacyGuid)) break;
+            if (reclaimAdapter(name,guid,legacyGuid,open,close,getLuid)) continue;
             if (i==100) throw WinError("previous_adapter_busy",ERROR_BUSY);
             Sleep(200);
         }
         rejectConflicts(plan);
-        Handle driverFile; auto module = verifiedDriver(driverFile);
-        const auto close = api<WINTUN_CLOSE_ADAPTER_FUNC>(module, "WintunCloseAdapter");
         const auto endSession = api<WINTUN_END_SESSION_FUNC>(module, "WintunEndSession");
         const auto receive = api<WINTUN_RECEIVE_PACKET_FUNC>(module, "WintunReceivePacket");
         const auto release = api<WINTUN_RELEASE_RECEIVE_PACKET_FUNC>(module, "WintunReleaseReceivePacket");
@@ -235,17 +286,18 @@ int wmain(int argc, wchar_t **argv) {
                 const DWORD error = GetLastError();
                 if (error!=ERROR_DUP_NAME && error!=ERROR_ALREADY_EXISTS && error!=ERROR_OBJECT_ALREADY_EXISTS)
                     throw WinError("adapter_create_failed",error);
-                nameInUseByProfile(name,guid);
+                if (reclaimAdapter(name,guid,legacyGuid,open,close,getLuid)) continue;
+                nameInUseByProfile(name,guid,legacyGuid);
                 if (attempt==12) throw WinError("previous_adapter_busy",error);
                 Sleep(250 * (attempt+1));
             }
-            Network network; api<WINTUN_GET_ADAPTER_LUID_FUNC>(module, "WintunGetAdapterLUID")(adapter.get(), &network.luid);
+            Network network; getLuid(adapter.get(), &network.luid);
             reply.luid = network.luid.Value;
             wchar_t actualName[IF_MAX_STRING_SIZE+1]{};
             for (unsigned i=0;;++i) {
                 const auto status=ConvertInterfaceLuidToAlias(&network.luid,actualName,std::size(actualName));
                 if (status==NO_ERROR && _wcsicmp(name.c_str(),actualName)==0) break;
-                nameInUseByProfile(name,guid);
+                nameInUseByProfile(name,guid,legacyGuid);
                 if (i==20) throw WinError("adapter_name_pending",status ? status : ERROR_RETRY);
                 Sleep(100);
             }

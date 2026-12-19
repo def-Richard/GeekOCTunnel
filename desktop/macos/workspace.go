@@ -282,7 +282,7 @@ func (a *workspace) connect(prompt bool) {
 	}
 	id := uuid()
 	s := a.session(p.ID)
-	if s.id != "" || s.state == "failed" {
+	if s.id != "" {
 		return
 	}
 	if a.report(a.backend.Start(id, p.ID, prompt, a.prefs.AutoReconnect, a.prefs.IgnoreCertificateErrors, a.prefs.DebugMode)) {

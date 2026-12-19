@@ -65,6 +65,32 @@ func TestNativeConnectAndAuthentication(t *testing.T) {
 		t.Fatal("not idle")
 	}
 }
+func TestFailedConnectionCanBeRetried(t *testing.T) {
+	var command map[string]any
+	d := &Desktop{sessionBridge: sessionBridge{command: func(start bool, b []byte, n uintptr) string {
+		if !start {
+			t.Fatal("retry must start a new session")
+		}
+		if err := json.Unmarshal(b, &command); err != nil {
+			t.Fatal(err)
+		}
+		return ""
+	}}}
+	a := newWorkspace(d)
+	a.profiles = []profile{{ID: "verification-retry", Name: "Verification", Server: "localhost:443"}}
+	a.selected = a.profiles[0].ID
+	a.revision = "revision"
+	s := a.session(a.selected)
+	s.state = "failed"
+	s.problem = "network_cleanup_unconfirmed"
+	view := ui.NewTester(a.view, 1080, 760)
+	if err := view.Click("重试连接"); err != nil {
+		t.Fatal(err)
+	}
+	if s.id == "" || s.state != "preparing" || command["profileId"] != a.selected {
+		t.Fatal("failed connection did not restart")
+	}
+}
 func TestNativeSettingsAndEditor(t *testing.T) {
 	a := newWorkspace(&Desktop{})
 	a.configFile = filepath.Join(t.TempDir(), "settings.json")
