@@ -9,11 +9,45 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 )
 
 //go:embed tray-states.png
 var trayAtlas []byte
+
+var (
+	trayIconOnce sync.Once
+	trayIcons    [4][8][]byte
+)
+
+func trayIconBytes(column, row int) []byte {
+	if column < 0 || column >= len(trayIcons) || row < 0 || row >= len(trayIcons[column]) {
+		return nil
+	}
+	trayIconOnce.Do(func() {
+		atlas, err := png.Decode(bytes.NewReader(trayAtlas))
+		if err != nil {
+			return
+		}
+		sheet, ok := atlas.(interface {
+			SubImage(image.Rectangle) image.Image
+		})
+		if !ok {
+			return
+		}
+		for column := range trayIcons {
+			for row := range trayIcons[column] {
+				var encoded bytes.Buffer
+				icon := sheet.SubImage(image.Rect(column*32, row*32, (column+1)*32, (row+1)*32))
+				if png.Encode(&encoded, icon) == nil {
+					trayIcons[column][row] = append([]byte(nil), encoded.Bytes()...)
+				}
+			}
+		}
+	})
+	return trayIcons[column][row]
+}
 
 func (a *workspace) show() {
 	a.releaseEpoch++
@@ -91,16 +125,8 @@ func (a *workspace) refreshTray() {
 		}
 	}
 	row := min(7, max(0, connected-1))
-	atlas, err := png.Decode(bytes.NewReader(trayAtlas))
-	if err != nil {
-		return
-	}
-	img := atlas.(interface {
-		SubImage(image.Rectangle) image.Image
-	}).SubImage(image.Rect(col*32, row*32, (col+1)*32, (row+1)*32))
-	var buf bytes.Buffer
-	if png.Encode(&buf, img) == nil {
-		a.tray.SetIcon(buf.Bytes(), false)
+	if icon := trayIconBytes(col, row); len(icon) > 0 {
+		a.tray.SetIcon(icon, false)
 	}
 }
 

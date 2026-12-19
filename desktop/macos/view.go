@@ -20,8 +20,11 @@ var appIcon []byte
 var brandImage, _ = ui.DecodeImage(appIcon)
 var surface = ui.Hex("#ffffff")
 var paper = ui.Hex("#f6f8fc")
-var sidebar = ui.Hex("#f0f3f9")
+var sidebar = ui.Hex("#eef2f8")
 var tint = ui.Hex("#e8efff")
+var successTint = ui.Hex("#e9f8ef")
+var warningTint = ui.Hex("#fff5df")
+var dangerTint = ui.Hex("#fff0f0")
 var palette = func() *ui.Theme {
 	t := *ui.LightTheme()
 	t.Background = paper
@@ -34,9 +37,28 @@ var palette = func() *ui.Theme {
 
 func muted(c *ui.Context, s string) { ui.Text(c, s).FontSize(13).TextColor(palette.TextMuted) }
 func card(c *ui.Context, children func()) {
-	ui.Column(c).FillWidth().Background(surface).Border(1, palette.Border).Radius(8).Padding(18, 22).Gap(10).Children(children)
+	ui.Column(c).FillWidth().Background(surface).Border(1, palette.Border).Radius(12).Padding(18, 22).Gap(10).Children(children)
 }
 func heading(c *ui.Context, s string) { ui.Text(c, s).FontSize(19).Bold() }
+func stateTone(state string) (ui.Color, ui.Color) {
+	switch state {
+	case "connected":
+		return ui.Hex("#16834d"), successTint
+	case "failed":
+		return palette.Danger, dangerTint
+	case "disconnecting", "reconnecting", "preparing", "connecting", "authenticating", "permission":
+		return ui.Hex("#ad6b00"), warningTint
+	default:
+		return palette.TextMuted, sidebar
+	}
+}
+func stateBadge(c *ui.Context, state string) {
+	foreground, background := stateTone(state)
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Background(background).Radius(99).Padding(5, 10).Children(func() {
+		ui.Text(c, "●").FontSize(11).TextColor(foreground)
+		ui.Text(c, explain(state)).FontSize(13).Bold().TextColor(foreground)
+	})
+}
 func (a *workspace) edit(add bool) {
 	a.notice = ""
 	a.editing = !add
@@ -72,6 +94,7 @@ func (a *workspace) view(c *ui.Context) {
 					ui.Text(c, versionLabel).FontSize(12).TextColor(palette.TextMuted)
 				})
 			})
+			ui.Divider(c)
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Textf(c, "服务器  %d", len(a.profiles)).Grow(1).TextColor(palette.TextMuted)
 				if ui.Button(c, "＋").Label("添加服务器").Disabled(a.revision == "").Clicked() {
@@ -84,7 +107,11 @@ func (a *workspace) view(c *ui.Context) {
 						muted(c, "还没有服务器")
 					}
 					for _, item := range a.profiles {
-						el := ui.Button(c.Key(item.ID), item.Name).FillWidth().Label(item.Name)
+						label := item.Name
+						if session := a.sessions[item.ID]; session != nil && session.id != "" {
+							label += "  · " + explain(session.state)
+						}
+						el := ui.Button(c.Key(item.ID), item.Name).FillWidth().Label(label).Padding(9, 12).Radius(8)
 						if item.ID == a.selected {
 							el.Background(tint).TextColor(palette.Accent)
 						}
@@ -112,6 +139,16 @@ func (a *workspace) view(c *ui.Context) {
 		})
 		ui.Scroll(c).Grow(1).MinWidth(0).Background(paper).Children(func() {
 			ui.Column(c).FillWidth().Padding(24, 28).Gap(14).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Background(tint).Border(1, ui.Hex("#d7e3ff")).Radius(12).Padding(16, 20).Children(func() {
+					ui.Column(c).Grow(1).Gap(3).Children(func() {
+						heading(c, "连接中心")
+						muted(c, "管理多个 VPN 服务器，连接状态会在这里持续更新。")
+					})
+					ui.Column(c).AlignItems(ui.End).Gap(2).Children(func() {
+						ui.Textf(c, "%d 台在线", connected).FontSize(18).Bold().TextColor(palette.Accent)
+						muted(c, fmt.Sprintf("%d 台正在运行", active))
+					})
+				})
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
 					ui.Textf(c, "已连接 %d 台", connected).Grow(1).TextColor(palette.TextMuted)
 					if ui.Button(c, "断开全部").Disabled(active == 0).Clicked() {
@@ -139,7 +176,8 @@ func (a *workspace) view(c *ui.Context) {
 				}
 				card(c, func() {
 					ui.Row(c).Children(func() {
-						ui.Text(c, "●  "+explain(s.state)).TextColor(palette.Accent).Grow(1)
+						stateBadge(c, s.state)
+						ui.Text(c, "").Grow(1)
 
 					})
 					ui.Divider(c)
@@ -158,6 +196,9 @@ func (a *workspace) view(c *ui.Context) {
 								label := "连接"
 								if s.id != "" {
 									label = "断开连接"
+									if s.stopping {
+										label = "正在断开"
+									}
 								} else if s.state == "failed" {
 									label = "重试连接"
 								}
@@ -222,7 +263,7 @@ func (a *workspace) view(c *ui.Context) {
 								{"VPN 网关 IP", s.net.Gateway}, {"传输方式", s.net.Transport},
 								{"网卡名称", s.net.AdapterName}, {"MTU", fmt.Sprint(s.net.MTU)},
 							})
-							ui.Column(c).Grow(1).Gap(8).Background(surface).Border(1, palette.Border).Radius(8).Padding(14, 16).Children(func() {
+							ui.Column(c).Grow(1).Gap(8).Background(surface).Border(1, palette.Border).Radius(10).Padding(14, 16).Children(func() {
 								heading(c, "路由与 DNS")
 								detail(c, "下发 DNS", strings.Join(s.net.DNS, ", "))
 								for _, r := range s.net.Routes {
@@ -274,7 +315,7 @@ func metric(c *ui.Context, label, value string) {
 	ui.Column(c).Grow(1).Gap(4).Children(func() { muted(c, label); ui.Text(c, value).Bold() })
 }
 func infoGroup(c *ui.Context, title string, rows [][2]string) {
-	ui.Column(c).Grow(1).Gap(8).Background(surface).Border(1, palette.Border).Radius(8).Padding(14, 16).Children(func() {
+	ui.Column(c).Grow(1).Gap(8).Background(surface).Border(1, palette.Border).Radius(10).Padding(14, 16).Children(func() {
 		heading(c, title)
 		for _, row := range rows {
 			detail(c, row[0], row[1])
@@ -314,8 +355,9 @@ func (a *workspace) formView(c *ui.Context) {
 			muted(c, "服务器地址")
 			ui.TextInput(c, &a.form.Server).Label("服务器地址").Placeholder("vpn.example.com:443").FillWidth()
 			if runtime.GOOS != "darwin" {
-				muted(c, "网卡名称（留空使用默认名称）")
+				muted(c, "网卡名称（可选）")
 				ui.TextInput(c, &a.form.Adapter).Label("网卡名称").FillWidth()
+				muted(c, "留空使用客户端生成的名称，异常退出后会按连接身份自动回收。")
 				if runtime.GOOS == "windows" {
 					muted(c, "网络类别")
 					category := map[string]string{"private": "专用网络"}[a.form.Category]

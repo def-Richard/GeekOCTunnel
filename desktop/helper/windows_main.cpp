@@ -227,6 +227,36 @@ static bool reclaimAdapter(const std::wstring &name, const GUID &currentGuid, co
     if (removal) throw WinError("previous_adapter_busy", removal);
     return true;
 }
+static bool reclaimAdapterByGuid(const GUID &currentGuid, const GUID &legacyGuid,
+                                 WINTUN_OPEN_ADAPTER_FUNC open, WINTUN_CLOSE_ADAPTER_FUNC close,
+                                 WINTUN_GET_ADAPTER_LUID_FUNC getLuid) {
+    PMIB_IF_TABLE2 table = nullptr;
+    const auto error = GetIfTable2(&table);
+    if (error) throw WinError("interface_read_failed", error);
+    std::vector<std::wstring> names;
+    for (ULONG i = 0; i < table->NumEntries; ++i) {
+        const auto &row = table->Table[i];
+        if (IsEqualGUID(row.InterfaceGuid, currentGuid) || IsEqualGUID(row.InterfaceGuid, legacyGuid))
+            names.emplace_back(row.Alias);
+    }
+    FreeMibTable(table);
+    bool reclaimed = false;
+    for (const auto &name : names) {
+        auto existing = open(name.c_str());
+        if (!existing) continue;
+        NET_LUID luid{};
+        getLuid(existing, &luid);
+        GUID actual{};
+        const auto status = ConvertInterfaceLuidToGuid(&luid, &actual);
+        close(existing);
+        if (status != NO_ERROR || (!IsEqualGUID(actual, currentGuid) && !IsEqualGUID(actual, legacyGuid)))
+            continue;
+        const auto removal = waitForInterfaceRemoval(luid);
+        if (removal) throw WinError("previous_adapter_busy", removal);
+        reclaimed = true;
+    }
+    return reclaimed;
+}
 struct Threads {
     HANDLE stop;
     std::thread outbound, inbound;
@@ -265,6 +295,10 @@ int wmain(int argc, wchar_t **argv) {
         const auto close = api<WINTUN_CLOSE_ADAPTER_FUNC>(module, "WintunCloseAdapter");
         const auto getLuid = api<WINTUN_GET_ADAPTER_LUID_FUNC>(module, "WintunGetAdapterLUID");
         NetworkSetupLock setupLock;
+        // A hard power loss can leave a Wintun row with an old alias. Reclaim by
+        // identity before checking the requested alias so repeated starts do not
+        // accumulate stale adapters after a rename or profile edit.
+        reclaimAdapterByGuid(guid, legacyGuid, open, close, getLuid);
         for (unsigned i=0;;++i) {
             if (!nameInUseByProfile(name,guid,legacyGuid)) break;
             if (reclaimAdapter(name,guid,legacyGuid,open,close,getLuid)) continue;
@@ -286,6 +320,7 @@ int wmain(int argc, wchar_t **argv) {
                 const DWORD error = GetLastError();
                 if (error!=ERROR_DUP_NAME && error!=ERROR_ALREADY_EXISTS && error!=ERROR_OBJECT_ALREADY_EXISTS)
                     throw WinError("adapter_create_failed",error);
+                if (reclaimAdapterByGuid(guid, legacyGuid, open, close, getLuid)) continue;
                 if (reclaimAdapter(name,guid,legacyGuid,open,close,getLuid)) continue;
                 nameInUseByProfile(name,guid,legacyGuid);
                 if (attempt==12) throw WinError("previous_adapter_busy",error);

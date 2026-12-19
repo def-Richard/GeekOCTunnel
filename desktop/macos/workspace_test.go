@@ -91,6 +91,51 @@ func TestFailedConnectionCanBeRetried(t *testing.T) {
 		t.Fatal("failed connection did not restart")
 	}
 }
+func TestMultipleProfilesCanConnectIndependently(t *testing.T) {
+	var starts []string
+	d := &Desktop{sessionBridge: sessionBridge{command: func(start bool, b []byte, n uintptr) string {
+		if !start {
+			t.Fatal("expected only start commands")
+		}
+		var request struct {
+			ProfileID string `json:"profileId"`
+		}
+		if err := json.Unmarshal(b, &request); err != nil {
+			t.Fatal(err)
+		}
+		starts = append(starts, request.ProfileID)
+		return ""
+	}}}
+	a := newWorkspace(d)
+	a.profiles = []profile{
+		{ID: "verification-one", Name: "One", Server: "one.example.test"},
+		{ID: "verification-two", Name: "Two", Server: "two.example.test"},
+	}
+	a.revision = "revision"
+	a.selected = a.profiles[0].ID
+	a.connect(false)
+	first := a.session(a.selected)
+	a.selected = a.profiles[1].ID
+	a.connect(false)
+	second := a.session(a.selected)
+	if len(starts) != 2 || starts[0] != a.profiles[0].ID || starts[1] != a.profiles[1].ID {
+		t.Fatalf("unexpected start commands: %#v", starts)
+	}
+	if first.id == "" || second.id == "" || first.id == second.id {
+		t.Fatal("profiles did not receive independent sessions")
+	}
+	a.receive(envelope{ProfileID: a.profiles[0].ID, Event: event{Event: "state", State: "connected", SessionID: first.id}})
+	a.receive(envelope{ProfileID: a.profiles[1].ID, Event: event{Event: "state", State: "connected", SessionID: second.id}})
+	active, connected := a.activeCount()
+	if active != 2 || connected != 2 {
+		t.Fatalf("unexpected active counts: %d active, %d connected", active, connected)
+	}
+}
+func TestTrayIconsAreCached(t *testing.T) {
+	if len(trayIconBytes(0, 0)) == 0 || len(trayIconBytes(3, 7)) == 0 {
+		t.Fatal("tray icon cache did not load")
+	}
+}
 func TestNativeSettingsAndEditor(t *testing.T) {
 	a := newWorkspace(&Desktop{})
 	a.configFile = filepath.Join(t.TempDir(), "settings.json")
