@@ -265,6 +265,15 @@ static bool cleanupAlias(const wchar_t *name, const std::vector<std::wstring> &k
         return _wcsicmp(name, known.c_str()) == 0;
     });
 }
+static bool waitBrieflyForRemoval(NET_LUID luid) {
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        const auto status = interfaceRemovalStatus(luid);
+        if (status == NO_ERROR) return true;
+        if (status != ERROR_BUSY) return false;
+        Sleep(50);
+    }
+    return false;
+}
 static bool cleanupOldAdapters(const WindowsPlan &request, const NET_LUID &keep,
                                WINTUN_OPEN_ADAPTER_FUNC open, WINTUN_CLOSE_ADAPTER_FUNC close) {
     std::vector<std::wstring> knownAliases;
@@ -294,7 +303,9 @@ static bool cleanupOldAdapters(const WindowsPlan &request, const NET_LUID &keep,
             AdapterLease lease(actual, false);
             if (!lease.acquired()) { close(existing); continue; }
             close(existing); closed = true;
-            if (waitForInterfaceRemoval(luid) == NO_ERROR) reclaimed = true;
+            // Old adapters are best-effort cleanup. Keep the new connection fast
+            // and let the next connection retry anything that needs longer.
+            if (waitBrieflyForRemoval(luid)) reclaimed = true;
         } catch (...) {
             if (!closed) close(existing);
         }
