@@ -159,9 +159,12 @@ func (a *workspace) view(c *ui.Context) {
 				})
 				if a.notice != "" {
 					ui.Text(c, a.notice).TextColor(palette.Danger)
-					if ui.Button(c, "重新加载配置").Clicked() {
-						a.reload()
+					if ui.Button(c, "重新加载配置").Disabled(a.loading).Clicked() {
+						a.reloadAsync()
 					}
+				}
+				if a.loading {
+					muted(c, "正在读取服务器配置…")
 				}
 				if a.prefs.IgnoreCertificateErrors {
 					ui.Text(c, "已关闭服务器证书校验").TextColor(palette.Warning)

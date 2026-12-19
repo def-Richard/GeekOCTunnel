@@ -118,6 +118,7 @@ type workspace struct {
 	releaseTimer                     *time.Timer
 	section                          string
 	stats                            *time.Timer
+	loading                          bool
 }
 
 func newWorkspace(d *Desktop) *workspace {
@@ -158,19 +159,29 @@ func (a *workspace) session(id string) *sessionView {
 	}
 	return a.sessions[id]
 }
-func (a *workspace) request(op string, doc any) error {
+func (a *workspace) applyDocument(document document, revision string) {
+	a.profiles = document.Profiles
+	a.revision = revision
+	if a.current() == nil {
+		a.selected = ""
+		if len(a.profiles) > 0 {
+			a.selected = a.profiles[0].ID
+		}
+	}
+}
+func (a *workspace) profileRequest(op string, doc any, revision string) (document, string, error) {
 	req := map[string]any{"schemaVersion": 1, "requestId": uuid(), "operation": op}
 	if doc != nil {
 		req["document"] = doc
-		req["revision"] = a.revision
+		req["revision"] = revision
 	}
 	data, err := json.Marshal(req)
 	if err != nil {
-		return err
+		return document{}, "", err
 	}
 	raw, err := a.backend.Profiles(string(data))
 	if err != nil {
-		return err
+		return document{}, "", err
 	}
 	var r struct {
 		OK              bool
@@ -178,19 +189,19 @@ func (a *workspace) request(op string, doc any) error {
 		Revision, Error string
 	}
 	if err = json.Unmarshal([]byte(raw), &r); err != nil {
-		return err
+		return document{}, "", err
 	}
 	if !r.OK {
-		return errors.New(r.Error)
+		return document{}, "", errors.New(r.Error)
 	}
-	a.profiles = r.Document.Profiles
-	a.revision = r.Revision
-	if a.current() == nil {
-		a.selected = ""
-		if len(a.profiles) > 0 {
-			a.selected = a.profiles[0].ID
-		}
+	return r.Document, r.Revision, nil
+}
+func (a *workspace) request(op string, doc any) error {
+	document, revision, err := a.profileRequest(op, doc, a.revision)
+	if err != nil {
+		return err
 	}
+	a.applyDocument(document, revision)
 	return nil
 }
 func (a *workspace) report(err error) bool {
@@ -202,6 +213,24 @@ func (a *workspace) report(err error) bool {
 	return true
 }
 func (a *workspace) reload() { a.report(a.request("snapshot", nil)) }
+func (a *workspace) reloadAsync() {
+	if a.loading {
+		return
+	}
+	a.loading = true
+	go func(revision string) {
+		document, nextRevision, err := a.profileRequest("snapshot", nil, revision)
+		mygo.RunOnMain(func() {
+			a.loading = false
+			if err != nil {
+				a.report(err)
+				return
+			}
+			a.applyDocument(document, nextRevision)
+			a.notice = ""
+		})
+	}(a.revision)
+}
 func (a *workspace) saveProfile() {
 	next := append([]profile{}, a.profiles...)
 	if a.editing {

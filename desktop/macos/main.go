@@ -107,7 +107,7 @@ func main() {
 		}
 	})
 	mygo.App.WhenReady(func() {
-		screen.reload()
+		screen.reloadAsync()
 		screen.openWindow()
 		screen.installTray()
 		mygo.App.OnWindowAllClosed(func() {
