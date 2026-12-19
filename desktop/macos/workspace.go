@@ -221,13 +221,20 @@ func (a *workspace) reloadAsync() {
 	go func(revision string) {
 		document, nextRevision, err := a.profileRequest("snapshot", nil, revision)
 		mygo.RunOnMain(func() {
-			a.loading = false
-			if err != nil {
-				a.report(err)
-				return
+			apply := func() {
+				a.loading = false
+				if err != nil {
+					a.report(err)
+					return
+				}
+				a.applyDocument(document, nextRevision)
+				a.notice = ""
 			}
-			a.applyDocument(document, nextRevision)
-			a.notice = ""
+			if a.window != nil {
+				a.window.Update(apply)
+			} else {
+				apply()
+			}
 		})
 	}(a.revision)
 }
