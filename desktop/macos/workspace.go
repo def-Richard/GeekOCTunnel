@@ -32,6 +32,9 @@ type document struct {
 type adapterState struct {
 	Profiles map[string]string `json:"profiles"`
 }
+
+const maxCleanupAdapterNames = 128
+
 type preferences struct {
 	DebugMode               bool
 	AutoReconnect           bool
@@ -368,6 +371,9 @@ func (a *workspace) connect(prompt bool) {
 		adapterNames = append(adapterNames, name)
 	}
 	slices.Sort(adapterNames)
+	if len(adapterNames) > maxCleanupAdapterNames {
+		adapterNames = adapterNames[:maxCleanupAdapterNames]
+	}
 	if a.report(a.backend.Start(id, p.ID, prompt, a.prefs.AutoReconnect, a.prefs.IgnoreCertificateErrors, a.prefs.DebugMode, adapterNames)) {
 		*s = sessionView{id: id, state: "preparing", logs: s.logs}
 	}
