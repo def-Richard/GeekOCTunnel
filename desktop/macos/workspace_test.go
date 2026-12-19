@@ -156,6 +156,28 @@ func TestAdapterNameIsPersistedPerProfile(t *testing.T) {
 		t.Fatal("adapter name was not retained in session state")
 	}
 }
+func TestStartCarriesSavedAdapterNames(t *testing.T) {
+	var request map[string]any
+	d := &Desktop{sessionBridge: sessionBridge{command: func(start bool, b []byte, n uintptr) string {
+		if !start {
+			t.Fatal("expected a start command")
+		}
+		if err := json.Unmarshal(b, &request); err != nil {
+			t.Fatal(err)
+		}
+		return ""
+	}}}
+	a := newWorkspace(d)
+	a.profiles = []profile{{ID: "verification-alias", Name: "Verification", Server: "vpn.example.test"}}
+	a.selected = a.profiles[0].ID
+	a.revision = "revision"
+	a.adapterNames = map[string]string{"old-profile": "LegacyVPN"}
+	a.connect(false)
+	aliases, ok := request["cleanupAdapterNames"].([]any)
+	if !ok || len(aliases) != 1 || aliases[0] != "LegacyVPN" {
+		t.Fatalf("saved adapter aliases were not sent: %#v", request["cleanupAdapterNames"])
+	}
+}
 func TestTrayIconsAreCached(t *testing.T) {
 	if len(trayIconBytes(0, 0)) == 0 || len(trayIconBytes(3, 7)) == 0 {
 		t.Fatal("tray icon cache did not load")
