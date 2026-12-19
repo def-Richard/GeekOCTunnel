@@ -29,7 +29,11 @@ results and the [roadmap](../doc/NEXT_CROSS_PLATFORM_PLAN.md) for later work.
   On Windows, edit a server to
   choose its adapter name and request a public or private network. Connection details show
   the category Windows assigned. Run `ncpa.cpl` while connected to view the adapter.
-  After disconnecting, Refresh can recheck removal against the Windows interface table.
+  The last adapter name is saved as local runtime metadata for each profile. After a new
+  Windows connection is configured, the helper removes old GeekOC adapters and known
+  profile aliases that are not held by another active session. Active multi-server tunnels
+  are preserved. After disconnecting, Refresh can recheck removal against the Windows
+  interface table.
 - Bounded in-memory logs for authentication, certificates, network setup and reconnects;
   raw protocol messages, passwords and cookies are never copied into the log.
 - Automatic backoff after transient network failures or server restarts. Authentication

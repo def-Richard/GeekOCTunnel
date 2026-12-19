@@ -27,7 +27,9 @@
 #include <QLibrary>
 #include <QLockFile>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QUuid>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -89,6 +91,7 @@ struct Session {
     uint32_t serverRouteCount = 0;
     bool debugMode = false;
     bool autoReconnect = true, ignoreCertificateErrors = false, udpEnabled = false;
+    QStringList cleanupAliases;
     QString transport;
     std::atomic_uint generation{1};
     uint64_t sequence = 0;
@@ -368,6 +371,12 @@ struct Session {
                 require(validAdapterName(wide), "invalid_adapter_name");
                 std::copy(wide.begin(),wide.end(),request.alias);
                 request.category = profile.networkCategory=="public" ? 1 : profile.networkCategory=="private" ? 2 : 0;
+                request.cleanupAliasCount = static_cast<uint16_t>(std::min<int>(static_cast<int>(cleanupAliases.size()), int(MaxCleanupAliases)));
+                for (int i = 0; i < request.cleanupAliasCount; ++i) {
+                    const auto cleanupAlias = cleanupAliases.at(i).toStdU16String();
+                    require(validAdapterName(cleanupAlias), "invalid_adapter_name");
+                    std::copy(cleanupAlias.begin(), cleanupAlias.end(), request.cleanupAliases[i]);
+                }
                 details.insert("requestedCategory",profile.networkCategory);
 #elif defined(__APPLE__)
                 Plan request = plan;
@@ -398,6 +407,8 @@ struct Session {
 #ifdef _WIN32
                 details.insert("adapterLuid",QString::number(helper.adapterLuid()));
                 details.insert("networkCategory",QStringList{"unknown","public","private","domain"}.value(int(helper.category()),"unknown"));
+                emit({{"event","adapter"},{"details",details}});
+#elif !defined(__APPLE__)
                 emit({{"event","adapter"},{"details",details}});
 #endif
                 require(api.openconnect_setup_tun_fd(vpn, tunnelArgument(data.get())) == 0, "tunnel_transport_failed");
@@ -447,6 +458,7 @@ int main(int argc, char **argv) {
         require(QUuid(id).toString(QUuid::WithoutBraces) == id && !QUuid(id).isNull(), "invalid_session");
         require(start.value("schemaVersion").toInt() == 1, "unsupported_schema");
         Profile profile;
+        QList<Profile> configuredProfiles;
         if (parser.isSet("test-server")) {
             const auto address = normalizeServer(parser.value("test-server"));
             require(address.startsWith("127.0.0.1:") || address.startsWith("localhost:"), "invalid_test_server");
@@ -454,11 +466,13 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_LINUX
             profile.name = address.section(':',-1);
 #endif
+            configuredProfiles.append(profile);
         } else {
             require(!parser.isSet("ca-file"), "invalid_test_server");
             const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
             QLockFile lock(directory + "/profiles.lock"); require(lock.tryLock(0), "config_locked");
-            for (const auto &candidate : loadProfiles(directory + "/profiles.json"))
+            configuredProfiles = loadProfiles(directory + "/profiles.json");
+            for (const auto &candidate : configuredProfiles)
                 if (candidate.id == start.value("profileId").toString()) profile = candidate;
             require(!profile.id.isEmpty(), "profile_not_found");
         }
@@ -466,6 +480,10 @@ int main(int argc, char **argv) {
             require(!start.contains(key) || start.value(key).isBool(), "invalid_start");
         if (parser.isSet("test-server")) profile.enableUdp = start.value("testEnableUdp").toBool(false);
         Session session; session.id = id;
+        for (const auto &candidate : configuredProfiles) {
+            const auto alias = systemAdapterName(candidate);
+            if (!session.cleanupAliases.contains(alias)) session.cleanupAliases.append(alias);
+        }
         session.credentialAttempted = start.value("promptLogin").toBool(false);
         session.debugMode = start.value("debugMode").toBool(false);
         session.autoReconnect = start.value("autoReconnect").toBool(true);

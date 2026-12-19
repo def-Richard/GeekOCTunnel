@@ -29,6 +29,9 @@ type document struct {
 	Schema   int       `json:"schemaVersion"`
 	Profiles []profile `json:"profiles"`
 }
+type adapterState struct {
+	Profiles map[string]string `json:"profiles"`
+}
 type preferences struct {
 	DebugMode               bool
 	AutoReconnect           bool
@@ -109,6 +112,8 @@ type workspace struct {
 	sessions                         map[string]*sessionView
 	prefs, draft                     preferences
 	configFile                       string
+	adapterStateFile                 string
+	adapterNames                     map[string]string
 	tray                             *mygo.Tray
 	trayStatus                       string
 	quitRequested                    bool
@@ -122,9 +127,11 @@ type workspace struct {
 }
 
 func newWorkspace(d *Desktop) *workspace {
-	a := &workspace{backend: d, sessions: map[string]*sessionView{}, prefs: preferences{AutoReconnect: true, MinimizeToTray: true, LightweightMode: true, LightweightDelaySeconds: 30, CloseBehavior: "ask"}}
+	a := &workspace{backend: d, sessions: map[string]*sessionView{}, adapterNames: map[string]string{}, prefs: preferences{AutoReconnect: true, MinimizeToTray: true, LightweightMode: true, LightweightDelaySeconds: 30, CloseBehavior: "ask"}}
 	if dir, err := os.UserConfigDir(); err == nil {
-		a.configFile = filepath.Join(dir, "GeekOCTunnel", "native-settings.json")
+		configDir := filepath.Join(dir, "GeekOCTunnel")
+		a.configFile = filepath.Join(configDir, "native-settings.json")
+		a.adapterStateFile = filepath.Join(configDir, "adapter-state.json")
 		data, err := os.ReadFile(a.configFile)
 		if os.IsNotExist(err) && runtime.GOOS != "darwin" {
 			data, err = os.ReadFile(filepath.Join(dir, "io.github.def-richard.geekoctunnel.desktop-preview", "window-preferences.json"))
@@ -133,6 +140,12 @@ func newWorkspace(d *Desktop) *workspace {
 			p := a.prefs
 			if json.Unmarshal(data, &p) == nil {
 				a.prefs = p
+			}
+		}
+		if data, err := os.ReadFile(a.adapterStateFile); err == nil {
+			var state adapterState
+			if json.Unmarshal(data, &state) == nil && state.Profiles != nil {
+				a.adapterNames = state.Profiles
 			}
 		}
 	}
@@ -155,9 +168,38 @@ func (a *workspace) current() *profile {
 }
 func (a *workspace) session(id string) *sessionView {
 	if a.sessions[id] == nil {
-		a.sessions[id] = &sessionView{state: "idle"}
+		a.sessions[id] = &sessionView{state: "idle", net: network{AdapterName: a.adapterNames[id]}}
 	}
 	return a.sessions[id]
+}
+func (a *workspace) saveAdapterName(profileID, name string) {
+	if profileID == "" || name == "" || a.adapterStateFile == "" {
+		return
+	}
+	a.adapterNames[profileID] = name
+	data, err := json.Marshal(adapterState{Profiles: a.adapterNames})
+	if err != nil {
+		return
+	}
+	if err = os.MkdirAll(filepath.Dir(a.adapterStateFile), 0700); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(a.adapterStateFile), ".adapter-state-*")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Chmod(0600)
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		// The rename keeps the last complete state file if the process stops mid-write.
+		_ = os.Rename(tmpName, a.adapterStateFile)
+	}
 }
 func (a *workspace) applyDocument(document document, revision string) {
 	a.profiles = document.Profiles
@@ -435,6 +477,7 @@ func (a *workspace) receive(m envelope) {
 		if transport != "" {
 			s.net.Transport = transport
 		}
+		a.saveAdapterName(m.ProfileID, s.net.AdapterName)
 	case "transport":
 		s.net.Transport = e.Transport
 	case "statistics":

@@ -254,7 +254,11 @@ func (a *workspace) view(c *ui.Context) {
 							muted(c, "IPv4 分流")
 						})
 						if s.net.Address == "" {
-							muted(c, "连接后显示隧道地址、DNS 和路由。")
+							if s.net.AdapterName != "" {
+								detail(c, "上次网卡", s.net.AdapterName)
+							} else {
+								muted(c, "连接后显示隧道地址、DNS 和路由。")
+							}
 							return
 						}
 						if s.state != "connected" {

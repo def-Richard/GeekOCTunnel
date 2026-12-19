@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"github.com/egoist/mygo/ui"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -129,6 +130,30 @@ func TestMultipleProfilesCanConnectIndependently(t *testing.T) {
 	active, connected := a.activeCount()
 	if active != 2 || connected != 2 {
 		t.Fatalf("unexpected active counts: %d active, %d connected", active, connected)
+	}
+}
+func TestAdapterNameIsPersistedPerProfile(t *testing.T) {
+	a := newWorkspace(&Desktop{})
+	a.adapterStateFile = filepath.Join(t.TempDir(), "adapter-state.json")
+	a.profiles = []profile{{ID: "verification-adapter", Name: "Verification", Server: "vpn.example.test"}}
+	a.selected = a.profiles[0].ID
+	s := a.session(a.selected)
+	s.id = "session"
+	a.receive(envelope{ProfileID: a.selected, Event: event{
+		Event:     "adapter",
+		SessionID: s.id,
+		Details:   network{AdapterName: "GeekOC-Verification"},
+	}})
+	raw, err := os.ReadFile(a.adapterStateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state adapterState
+	if err := json.Unmarshal(raw, &state); err != nil || state.Profiles[a.selected] != "GeekOC-Verification" {
+		t.Fatalf("adapter state was not persisted: %s", raw)
+	}
+	if a.session(a.selected).net.AdapterName != "GeekOC-Verification" {
+		t.Fatal("adapter name was not retained in session state")
 	}
 }
 func TestTrayIconsAreCached(t *testing.T) {

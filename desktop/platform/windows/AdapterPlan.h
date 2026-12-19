@@ -3,6 +3,7 @@
 #include "core/NetworkProtocol.h"
 namespace geekoc::vpn {
 enum class SetupFailure : uint32_t { Other, ForeignName, PreviousAdapter, NamePending, Route };
+constexpr size_t MaxCleanupAliases = 128;
 struct WindowsPlan {
     Plan network;
     uint8_t profileKey[32]{};
@@ -11,5 +12,7 @@ struct WindowsPlan {
     uint8_t legacyProfileKey[32]{};
     char16_t alias[MaxAdapterName+1]{};
     uint16_t category = 0; // 0: Windows default, 1: public, 2: private
+    uint16_t cleanupAliasCount = 0;
+    char16_t cleanupAliases[MaxCleanupAliases][MaxAdapterName+1]{};
 };
 }

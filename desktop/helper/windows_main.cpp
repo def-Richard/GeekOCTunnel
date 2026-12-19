@@ -66,7 +66,7 @@ class AdapterLease {
         return L"Global\\GeekOCTunnel.Adapter." + std::wstring(text);
     }
 public:
-    explicit AdapterLease(const GUID &guid) {
+    explicit AdapterLease(const GUID &guid, bool required = true) {
         PSECURITY_DESCRIPTOR descriptor = nullptr;
         check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
             L"D:P(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &descriptor, nullptr), "adapter_lock_failed");
@@ -76,8 +76,9 @@ public:
         check(mutex_.valid(), "adapter_lock_failed");
         const auto result = WaitForSingleObject(mutex_.get(), 0);
         acquired_ = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
-        check(acquired_, "previous_adapter_busy");
+        if (required) check(acquired_, "previous_adapter_busy");
     }
+    bool acquired() const { return acquired_; }
     ~AdapterLease() {
         if (acquired_) ReleaseMutex(mutex_.get());
     }
@@ -257,6 +258,49 @@ static bool reclaimAdapterByGuid(const GUID &currentGuid, const GUID &legacyGuid
     }
     return reclaimed;
 }
+static bool cleanupAlias(const wchar_t *name, const std::vector<std::wstring> &knownAliases) {
+    if (_wcsnicmp(name, L"GeekOC-", 7) == 0)
+        return true;
+    return std::any_of(knownAliases.begin(), knownAliases.end(), [&](const auto &known) {
+        return _wcsicmp(name, known.c_str()) == 0;
+    });
+}
+static bool cleanupOldAdapters(const WindowsPlan &request, const NET_LUID &keep,
+                               WINTUN_OPEN_ADAPTER_FUNC open, WINTUN_CLOSE_ADAPTER_FUNC close) {
+    std::vector<std::wstring> knownAliases;
+    knownAliases.reserve(request.cleanupAliasCount);
+    for (uint16_t i = 0; i < request.cleanupAliasCount; ++i) {
+        const std::u16string value(request.cleanupAliases[i]);
+        knownAliases.emplace_back(value.begin(), value.end());
+    }
+    PMIB_IF_TABLE2 table = nullptr;
+    if (GetIfTable2(&table) != NO_ERROR) return false;
+    std::vector<std::pair<std::wstring, NET_LUID>> candidates;
+    for (ULONG i = 0; i < table->NumEntries; ++i) {
+        const auto &row = table->Table[i];
+        if (row.InterfaceLuid.Value == keep.Value || !cleanupAlias(row.Alias, knownAliases)) continue;
+        candidates.emplace_back(row.Alias, row.InterfaceLuid);
+    }
+    FreeMibTable(table);
+    bool reclaimed = false;
+    for (const auto &[name, luid] : candidates) {
+        auto existing = open(name.c_str());
+        if (!existing) continue;
+        GUID actual{};
+        const auto status = ConvertInterfaceLuidToGuid(&luid, &actual);
+        if (status != NO_ERROR) { close(existing); continue; }
+        bool closed = false;
+        try {
+            AdapterLease lease(actual, false);
+            if (!lease.acquired()) { close(existing); continue; }
+            close(existing); closed = true;
+            if (waitForInterfaceRemoval(luid) == NO_ERROR) reclaimed = true;
+        } catch (...) {
+            if (!closed) close(existing);
+        }
+    }
+    return reclaimed;
+}
 struct Threads {
     HANDLE stop;
     std::thread outbound, inbound;
@@ -284,7 +328,14 @@ int wmain(int argc, wchar_t **argv) {
         WindowsPlan request{};
         const Plan &plan=request.network;
         check(transfer(control.get(), false, &request, sizeof(request), stop.get()) && valid(plan) &&
-              request.alias[geekoc::MaxAdapterName]==0 && geekoc::validAdapterName(request.alias) && request.category<=2, "invalid_network_plan");
+              request.alias[geekoc::MaxAdapterName]==0 && geekoc::validAdapterName(request.alias) &&
+              request.category<=2 && request.cleanupAliasCount<=MaxCleanupAliases, "invalid_network_plan");
+        for (uint16_t i = 0; i < request.cleanupAliasCount; ++i) {
+            const auto begin = std::begin(request.cleanupAliases[i]);
+            const auto arrayEnd = std::end(request.cleanupAliases[i]);
+            const auto terminator = std::find(begin, arrayEnd, char16_t(0));
+            check(terminator != arrayEnd && geekoc::validAdapterName(std::u16string_view(begin, size_t(terminator - begin))), "invalid_network_plan");
+        }
         const std::u16string alias(request.alias);
         const std::wstring name(alias.begin(),alias.end());
         Handle driverFile; auto module = verifiedDriver(driverFile);
@@ -337,6 +388,7 @@ int wmain(int argc, wchar_t **argv) {
                 Sleep(100);
             }
             network.configure(plan);
+            cleanupOldAdapters(request, network.luid, open, close);
             auto session = std::unique_ptr<_TUN_SESSION, decltype(endSession)>(api<WINTUN_START_SESSION_FUNC>(module, "WintunStartSession")(adapter.get(), WINTUN_MIN_RING_CAPACITY), endSession);
             check(session != nullptr, "wintun_session_failed");
             setupLock.unlock();
