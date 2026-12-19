@@ -51,7 +51,10 @@ class HelperSession {
     }
 public:
     ~HelperSession() { stop(); }
-    bool transportLost() { return false; } // The Windows packet pipe reports Helper death to OpenConnect.
+    bool transportLost() {
+        std::lock_guard guard(controlMutex_);
+        return started_ && process_.valid() && WaitForSingleObject(process_.get(), 0) == WAIT_OBJECT_0;
+    }
     uint64_t adapterLuid() const { return adapter_.Value; }
     unsigned category() const { return category_; }
     HANDLE start(const std::string &key, const WindowsPlan &plan, HANDLE cancelled) {
@@ -69,7 +72,11 @@ public:
             const auto error = GetLastError();
             throw WinError(error == ERROR_CANCELLED ? "permission_denied" : "helper_launch_failed", error);
         }
-        process_.reset(launch.hProcess); const auto pid = GetProcessId(process_.get());
+        {
+            std::lock_guard guard(controlMutex_);
+            process_.reset(launch.hProcess);
+        }
+        const auto pid = GetProcessId(process_.get());
         accept(control_.get(), cancelled, pid); accept(data_.get(), cancelled, pid);
         check(WaitForSingleObject(cancelled, 0) == WAIT_TIMEOUT, "cancelled");
         WindowsPlan copy = plan;
@@ -91,7 +98,10 @@ public:
             throw WinError(reason,response.error);
         }
         category_ = response.reserved;
-        started_ = true;
+        {
+            std::lock_guard guard(controlMutex_);
+            started_ = true;
+        }
         return data_.release(); // OpenConnect owns this handle after successful attachment.
     }
     void requestStop() {
