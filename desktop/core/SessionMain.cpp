@@ -458,6 +458,19 @@ int main(int argc, char **argv) {
         require(QUuid(id).toString(QUuid::WithoutBraces) == id && !QUuid(id).isNull(), "invalid_session");
         require(start.value("schemaVersion").toInt() == 1, "unsupported_schema");
         Profile profile;
+        QStringList requestedCleanupAliases;
+#ifdef _WIN32
+        if (start.contains("cleanupAdapterNames")) {
+            const auto values = start.value("cleanupAdapterNames");
+            require(values.isArray() && values.toArray().size() <= int(MaxCleanupAliases), "invalid_start");
+            for (const auto &value : values.toArray()) {
+                require(value.isString(), "invalid_start");
+                const auto alias = value.toString().toStdU16String();
+                require(validAdapterName(alias), "invalid_start");
+                requestedCleanupAliases.append(value.toString());
+            }
+        }
+#endif
         QList<Profile> configuredProfiles;
         if (parser.isSet("test-server")) {
             const auto address = normalizeServer(parser.value("test-server"));
@@ -484,6 +497,8 @@ int main(int argc, char **argv) {
             const auto alias = systemAdapterName(candidate);
             if (!session.cleanupAliases.contains(alias)) session.cleanupAliases.append(alias);
         }
+        for (const auto &alias : requestedCleanupAliases)
+            if (!session.cleanupAliases.contains(alias)) session.cleanupAliases.append(alias);
         session.credentialAttempted = start.value("promptLogin").toBool(false);
         session.debugMode = start.value("debugMode").toBool(false);
         session.autoReconnect = start.value("autoReconnect").toBool(true);

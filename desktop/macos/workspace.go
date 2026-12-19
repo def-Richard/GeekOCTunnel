@@ -363,7 +363,12 @@ func (a *workspace) connect(prompt bool) {
 	if s.id != "" {
 		return
 	}
-	if a.report(a.backend.Start(id, p.ID, prompt, a.prefs.AutoReconnect, a.prefs.IgnoreCertificateErrors, a.prefs.DebugMode)) {
+	adapterNames := make([]string, 0, len(a.adapterNames))
+	for _, name := range a.adapterNames {
+		adapterNames = append(adapterNames, name)
+	}
+	slices.Sort(adapterNames)
+	if a.report(a.backend.Start(id, p.ID, prompt, a.prefs.AutoReconnect, a.prefs.IgnoreCertificateErrors, a.prefs.DebugMode, adapterNames)) {
 		*s = sessionView{id: id, state: "preparing", logs: s.logs}
 	}
 }

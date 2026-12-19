@@ -42,8 +42,8 @@ func (b *sessionBridge) forward(receive func(envelope)) {
 		}
 	}
 }
-func (d *Desktop) Start(id, profile string, prompt, reconnect, ignoreCert, debug bool) error {
-	data, err := json.Marshal(map[string]any{"schemaVersion": 1, "sessionId": id, "profileId": profile, "debugMode": debug, "promptLogin": prompt, "autoReconnect": reconnect, "ignoreCertificateErrors": ignoreCert})
+func (d *Desktop) Start(id, profile string, prompt, reconnect, ignoreCert, debug bool, adapterNames []string) error {
+	data, err := json.Marshal(map[string]any{"schemaVersion": 1, "sessionId": id, "profileId": profile, "debugMode": debug, "promptLogin": prompt, "autoReconnect": reconnect, "ignoreCertificateErrors": ignoreCert, "cleanupAdapterNames": adapterNames})
 	if err != nil {
 		return err
 	}
