@@ -80,7 +80,9 @@ Only IPv4 split routes are supported. Default routes, IPv6, split-exclusion rule
 and overlap with existing non-default routes are refused. Browser SSO and client
 certificates are not supported. Network handover is not yet validated. DNS is
 configured per interface; conflicting DNS namespaces are not translated or routed
-by domain. Each reconnect reauthorizes its helper and may prompt for UAC/Polkit.
+by domain. Short reconnects reuse the profile identity for recovery, while the
+adapter itself is recreated so routes and DNS are cleaned as one transaction.
+Each reconnect reauthorizes its helper and may prompt for UAC/Polkit.
 
 Windows single-instance activation and WebView release have been exercised with real
 windows. Debian and Ubuntu passed 15 isolated VPN scenarios; settings and tray behavior
