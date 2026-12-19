@@ -265,8 +265,8 @@ static bool cleanupAlias(const wchar_t *name, const std::vector<std::wstring> &k
         return _wcsicmp(name, known.c_str()) == 0;
     });
 }
-static bool waitBrieflyForRemoval(NET_LUID luid) {
-    for (int attempt = 0; attempt < 20; ++attempt) {
+static bool waitBrieflyForRemoval(NET_LUID luid, ULONGLONG deadline) {
+    while (GetTickCount64() < deadline) {
         const auto status = interfaceRemovalStatus(luid);
         if (status == NO_ERROR) return true;
         if (status != ERROR_BUSY) return false;
@@ -276,6 +276,7 @@ static bool waitBrieflyForRemoval(NET_LUID luid) {
 }
 static bool cleanupOldAdapters(const WindowsPlan &request, const NET_LUID &keep,
                                WINTUN_OPEN_ADAPTER_FUNC open, WINTUN_CLOSE_ADAPTER_FUNC close) {
+    const auto deadline = GetTickCount64() + 2000;
     std::vector<std::wstring> knownAliases;
     knownAliases.reserve(request.cleanupAliasCount);
     for (uint16_t i = 0; i < request.cleanupAliasCount; ++i) {
@@ -293,6 +294,7 @@ static bool cleanupOldAdapters(const WindowsPlan &request, const NET_LUID &keep,
     FreeMibTable(table);
     bool reclaimed = false;
     for (const auto &[name, luid] : candidates) {
+        if (GetTickCount64() >= deadline) break;
         auto existing = open(name.c_str());
         if (!existing) continue;
         GUID actual{};
@@ -305,7 +307,7 @@ static bool cleanupOldAdapters(const WindowsPlan &request, const NET_LUID &keep,
             close(existing); closed = true;
             // Old adapters are best-effort cleanup. Keep the new connection fast
             // and let the next connection retry anything that needs longer.
-            if (waitBrieflyForRemoval(luid)) reclaimed = true;
+            if (waitBrieflyForRemoval(luid, deadline)) reclaimed = true;
         } catch (...) {
             if (!closed) close(existing);
         }
