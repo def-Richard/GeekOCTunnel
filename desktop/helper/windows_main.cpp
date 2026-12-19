@@ -73,7 +73,10 @@ public:
         SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
         mutex_.reset(CreateMutexW(&attributes, FALSE, name(guid).c_str()));
         LocalFree(descriptor);
-        check(mutex_.valid(), "adapter_lock_failed");
+        if (!mutex_.valid()) {
+            if (required) throw WinError("adapter_lock_failed");
+            return;
+        }
         const auto result = WaitForSingleObject(mutex_.get(), 0);
         acquired_ = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
         if (required) check(acquired_, "previous_adapter_busy");
@@ -285,29 +288,36 @@ static bool cleanupOldAdapters(const WindowsPlan &request, const NET_LUID &keep,
     }
     PMIB_IF_TABLE2 table = nullptr;
     if (GetIfTable2(&table) != NO_ERROR) return false;
-    std::vector<std::pair<std::wstring, NET_LUID>> candidates;
+    struct Candidate { std::wstring name; NET_LUID luid; GUID guid; };
+    std::vector<Candidate> candidates;
     for (ULONG i = 0; i < table->NumEntries; ++i) {
         const auto &row = table->Table[i];
         if (row.InterfaceLuid.Value == keep.Value || !cleanupAlias(row.Alias, knownAliases)) continue;
-        candidates.emplace_back(row.Alias, row.InterfaceLuid);
+        GUID none{};
+        if (IsEqualGUID(row.InterfaceGuid, none)) continue;
+        candidates.push_back({row.Alias, row.InterfaceLuid, row.InterfaceGuid});
     }
     FreeMibTable(table);
     bool reclaimed = false;
-    for (const auto &[name, luid] : candidates) {
+    for (const auto &candidate : candidates) {
         if (GetTickCount64() >= deadline) break;
-        auto existing = open(name.c_str());
+        // Take ownership before opening the adapter. WintunCloseAdapter removes
+        // the device, so opening first could tear down an active session.
+        AdapterLease lease(candidate.guid, false);
+        if (!lease.acquired()) continue;
+        auto existing = open(candidate.name.c_str());
         if (!existing) continue;
         GUID actual{};
-        const auto status = ConvertInterfaceLuidToGuid(&luid, &actual);
+        const auto status = ConvertInterfaceLuidToGuid(&candidate.luid, &actual);
         if (status != NO_ERROR) { close(existing); continue; }
+        if (!IsEqualGUID(actual, candidate.guid)) { close(existing); continue; }
         bool closed = false;
         try {
-            AdapterLease lease(actual, false);
-            if (!lease.acquired()) { close(existing); continue; }
-            close(existing); closed = true;
+            close(existing);
+            closed = true;
             // Old adapters are best-effort cleanup. Keep the new connection fast
             // and let the next connection retry anything that needs longer.
-            if (waitBrieflyForRemoval(luid, deadline)) reclaimed = true;
+            if (waitBrieflyForRemoval(candidate.luid, deadline)) reclaimed = true;
         } catch (...) {
             if (!closed) close(existing);
         }
