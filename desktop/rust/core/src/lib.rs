@@ -97,5 +97,11 @@ mod tests {
         assert!(!validate_event(&event, "other", 1, 1));
         assert!(!validate_event(&event, "s", 3, 1));
     }
+
+    #[test]
+    fn terminal_cleanup_is_only_valid_when_the_session_process_exits() {
+        assert!(!legacy_session::confirmed_cleanup(true, false));
+        assert!(legacy_session::confirmed_cleanup(true, true));
+    }
 }
 

@@ -48,6 +48,17 @@ pub fn cleanup_after_event(previous: bool, event: &Value) -> bool {
     event["cleanupConfirmed"].as_bool().unwrap_or(previous)
 }
 
+fn shorten_stop_deadline(current: &mut Option<tokio::time::Instant>, after: Duration) {
+    let deadline = tokio::time::Instant::now() + after;
+    if current.is_none_or(|existing| existing > deadline) {
+        *current = Some(deadline);
+    }
+}
+
+pub fn confirmed_cleanup(network_cleanup: bool, process_exited: bool) -> bool {
+    network_cleanup && process_exited
+}
+
 pub struct Outcome {
     pub clean: bool,
     pub sequence: u64,
@@ -88,7 +99,7 @@ pub async fn supervise(
                     clean=cleanup_after_event(clean,&event);
                     terminal=event["event"]=="state" && event["cleanupConfirmed"].is_boolean()
                         && matches!(event["state"].as_str(),Some("idle"|"failed"));
-                    if terminal && stop_deadline.is_none() { stop_deadline = Some(tokio::time::Instant::now()+Duration::from_secs(5)); }
+                    if terminal { shorten_stop_deadline(&mut stop_deadline, Duration::from_secs(5)); }
                     publish(event);
                     drop(next);
                     next = Box::pin(read_event(&mut output));
@@ -118,13 +129,16 @@ pub async fn supervise(
                 } => { return Err("session_stop_timeout"); }
             }
         }
+        drop(input);
         tokio::time::timeout(Duration::from_secs(5), child.wait()).await.map_err(|_| "session_stop_timeout")?
             .map_err(|_| "session_failed")?;
         Ok(())
     }.await;
     if outcome.is_err() {
         let _ = child.kill().await;
+        let _ = child.wait().await;
     }
+    clean = confirmed_cleanup(clean, outcome.is_ok());
     Outcome {
         clean,
         sequence,
