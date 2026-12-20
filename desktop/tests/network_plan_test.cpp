@@ -1,12 +1,55 @@
 #include "core/NetworkProtocol.h"
 #include "core/IPv4Plan.h"
 #include "core/SessionDiagnostics.h"
+#ifdef __APPLE__
+#include "platform/macos/Routes.h"
+#endif
 #include <QtTest>
 using namespace geekoc::vpn;
 class NetworkPlanTests : public QObject {
     Q_OBJECT
     Plan base() { Plan p; p.address = 0xc0000202; p.gateway = 0x7f000001; p.routeCount = 1; p.routes[0] = {0xc0000200, 24}; p.dnsCount = 1; p.dns[0] = 0xc0000201; return p; }
 private slots:
+#ifdef __APPLE__
+    void macSplitRoutes() {
+        auto p = base();
+        p.routes[p.routeCount++] = {0xc0000280, 25}; // redundant include
+        p.excludes[p.excludeCount++] = {0xc0000240, 26};
+        p.excludes[p.excludeCount++] = {0xc0000242, 32}; // nested exclude
+        p.excludes[p.excludeCount++] = {0xc00002fc, 31};
+        p.excludes[p.excludeCount++] = {0xc00002ff, 32};
+        p.excludes[p.excludeCount++] = {0xcb007100, 24}; // unrelated
+        const auto result = macTunnelPlan(p);
+        QVERIFY(result && valid(*result));
+        QCOMPARE(result->excludeCount, 0u);
+        for (uint32_t host = 0; host < 256; ++host) {
+            int hits = 0;
+            for (uint32_t i = 0; i < result->routeCount; ++i) {
+                const auto r = result->routes[i];
+                QVERIFY(r.prefix >= 24 && contains(p.routes[0], r.network));
+                hits += contains(r, 0xc0000200 + host);
+            }
+            QCOMPARE(hits, int(host < 64 || (host >= 128 && host < 252) || host == 254));
+        }
+    }
+    void macUnsafeRoutes() {
+        auto p = base();
+        p.excludeCount = 1;
+        p.excludes[0] = {p.dns[0], 32};
+        QVERIFY(!macTunnelPlan(p));
+        p.dnsCount = 0;
+        p.excludes[0] = {0xc0000000, 16};
+        QVERIFY(!macTunnelPlan(p));
+        p.excludes[0].prefix = 33;
+        QVERIFY(!macTunnelPlan(p));
+        p.routes[0] = {0x0a000000, 8};
+        p.excludeCount = 4;
+        for (uint32_t i = 0; i < p.excludeCount; ++i)
+            p.excludes[i] = {0x0a000001 + (i << 22), 32};
+        QVERIFY(valid(p));
+        QVERIFY(!macTunnelPlan(p)); // expansion exceeds the helper's route limit
+    }
+#endif
     void dualStackIPv4Only() {
         char gateway[]="198.51.100.1";
         oc_split_include v4{"192.0.2.0/255.255.255.0",nullptr};

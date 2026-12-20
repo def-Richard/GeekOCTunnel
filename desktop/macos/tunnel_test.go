@@ -62,7 +62,13 @@ func TestLoopbackTunnel(t *testing.T) {
 		}
 	}()
 	v := ui.NewTester(a.view, 1080, 760)
-	if err = v.Click("换账号连接"); err != nil {
+	if err = v.RightClick(p.Name); err != nil {
+		t.Fatal(err)
+	}
+	if err = v.ChooseMenuItem("换账号连接"); err != nil {
+		t.Fatal(err)
+	}
+	if err = ui.NewTester(a.popupView, 500, 500).Click("开始换账号连接"); err != nil {
 		t.Fatal(err)
 	}
 	s := a.session(id)

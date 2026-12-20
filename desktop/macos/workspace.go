@@ -298,7 +298,7 @@ func (a *workspace) saveProfile() {
 	}
 	if a.report(a.request("replace", document{1, next})) {
 		a.selected = a.form.ID
-		if a.popup != nil {
+		if a.popupPage != "" {
 			a.closePopup()
 		} else {
 			a.page = ""
@@ -308,7 +308,7 @@ func (a *workspace) saveProfile() {
 func (a *workspace) remove() {
 	next := slices.DeleteFunc(append([]profile{}, a.profiles...), func(p profile) bool { return p.ID == a.selected })
 	if a.report(a.request("replace", document{1, next})) {
-		if a.popup != nil {
+		if a.popupPage != "" {
 			a.closePopup()
 		} else {
 			a.page = ""
@@ -518,7 +518,9 @@ func (a *workspace) receive(m envelope) {
 					e.Fields[i].Input = e.Fields[i].choiceLabels()[0]
 				}
 			}
-			if a.session(a.selected).challenge == nil {
+			// A modal's actions belong to its original server. Wait for it
+			// to close before switching to another session's login prompt.
+			if a.popupPage == "" && a.session(a.selected).challenge == nil {
 				a.selected = m.ProfileID
 			}
 			s.log(explain(e.Event))
@@ -596,11 +598,17 @@ func (a *workspace) reply(s *sessionView, accept bool) {
 	}
 	if a.send(s, "reply", body) {
 		s.challenge = nil
-		for _, p := range a.profiles {
-			if a.session(p.ID).challenge != nil {
-				a.selected = p.ID
-				break
-			}
+		a.selectPendingChallenge()
+	}
+}
+func (a *workspace) selectPendingChallenge() {
+	if a.popupPage != "" || a.session(a.selected).challenge != nil {
+		return
+	}
+	for _, p := range a.profiles {
+		if s := a.sessions[p.ID]; s != nil && s.challenge != nil {
+			a.selected = p.ID
+			return
 		}
 	}
 }

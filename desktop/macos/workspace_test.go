@@ -276,6 +276,69 @@ func TestRightClickServerOpensContextMenu(t *testing.T) {
 	v.CloseMenu()
 }
 
+func TestPopupKeepsTargetDuringAnotherLogin(t *testing.T) {
+	for _, action := range []string{"编辑服务器", "删除服务器", "换账号连接"} {
+		t.Run(action, func(t *testing.T) {
+			a := newWorkspace(&Desktop{})
+			a.profiles = []profile{{ID: "verification-one", Name: "One"}, {ID: "verification-two", Name: "Two"}}
+			a.selected = a.profiles[0].ID
+			a.revision = "1"
+			v := ui.NewTester(a.view, 1000, 700)
+			if err := v.RightClick("Two"); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.ChooseMenuItem(action); err != nil {
+				t.Fatal(err)
+			}
+			s := a.session("verification-one")
+			s.id = "other"
+			a.receive(envelope{"verification-one", event{SessionID: s.id, Event: "authentication"}})
+			if a.selected != "verification-two" || a.popupPage == "" {
+				t.Fatal("another connection changed the popup target")
+			}
+			popup := ui.NewTester(a.popupView, 500, 500)
+			if err := popup.Click("取消"); err != nil {
+				t.Fatal(err)
+			}
+			if a.selected != "verification-one" || a.popupPage != "" || s.challenge == nil {
+				t.Fatal("pending login was not restored")
+			}
+		})
+	}
+}
+
+func TestAccountPopupStartsPromptedSession(t *testing.T) {
+	var request struct {
+		ProfileID   string
+		PromptLogin bool
+	}
+	a := newWorkspace(&Desktop{sessionBridge: sessionBridge{command: func(start bool, data []byte, n uintptr) string {
+		if !start || json.Unmarshal(data, &request) != nil {
+			t.Fatal("invalid session command")
+		}
+		return ""
+	}}})
+	a.profiles = []profile{{ID: "verification-login", Name: "Demo"}}
+	a.selected = a.profiles[0].ID
+	a.openAccount(a.selected)
+	popup := ui.NewTester(a.popupView, 500, 500)
+	if err := popup.Click("开始换账号连接"); err != nil {
+		t.Fatal(err)
+	}
+	if !request.PromptLogin || request.ProfileID != a.selected {
+		t.Fatal("missing account prompt")
+	}
+	s := a.session(a.selected)
+	a.receive(envelope{a.selected, event{SessionID: s.id, Event: "authentication", Fields: []field{{Name: "password", Secret: true}}}})
+	popup.Frame()
+	if err := popup.Click("登录"); err != nil {
+		t.Fatal(err)
+	}
+	if !popup.HasText("请填写全部登录字段") {
+		t.Fatal("missing validation message inside modal")
+	}
+}
+
 func TestQuitRequestWithoutSessions(t *testing.T) {
 	a := newWorkspace(&Desktop{sessionBridge: sessionBridge{stopAll: func() bool { return false }}})
 	a.requestQuit()

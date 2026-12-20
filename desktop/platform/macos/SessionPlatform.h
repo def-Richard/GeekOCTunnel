@@ -107,6 +107,8 @@ public:
     transfer(conn.get(), &plan, sizeof(plan), true);
     MacReply reply{};
     transfer(conn.get(), &reply, sizeof(reply), false);
+    if (reply.error == ENOTSUP)
+      throw PlatformError("unsupported_network_plan", reply.error);
     if (reply.error)
       throw PlatformError(reply.error == EEXIST ? "route_conflict"
                                                 : "network_setup_failed",

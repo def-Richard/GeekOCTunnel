@@ -129,16 +129,26 @@ func (a *workspace) openPopup(page string) {
 	a.popup = popup
 	popup.OnClose(func(*mygo.CloseEvent) {
 		if a.popup == popup {
-			a.popup = nil
-			a.popupPage = ""
+			a.popupClosed()
 		}
 	})
 }
-func (a *workspace) closePopup() {
-	popup := a.popup
+func (a *workspace) popupClosed() {
 	a.popup = nil
 	a.popupPage = ""
 	a.page = ""
+	a.notice = ""
+	a.selectPendingChallenge()
+	if a.window != nil {
+		a.window.Invalidate()
+	}
+}
+func (a *workspace) closePopup() {
+	if a.popupPage == "" {
+		return
+	}
+	popup := a.popup
+	a.popupClosed()
 	if popup != nil && !popup.IsDestroyed() {
 		popup.Close()
 	}
@@ -148,6 +158,9 @@ func (a *workspace) popupView(c *ui.Context) {
 	s := a.session(a.selected)
 	ui.Scroll(c).Fill().Background(paper).Children(func() {
 		ui.Column(c).FillWidth().Padding(18, 20).Gap(10).Children(func() {
+			if a.notice != "" {
+				ui.Text(c, a.notice).TextColor(palette.Danger)
+			}
 			if a.popupPage == "account" && s.challenge != nil {
 				a.challengeForm(c, s)
 				return
@@ -302,7 +315,7 @@ func (a *workspace) view(c *ui.Context) {
 						}
 					})
 				})
-				if a.notice != "" {
+				if a.notice != "" && a.popup == nil {
 					ui.Text(c, a.notice).TextColor(palette.Danger)
 					if ui.Button(c, "重新加载配置").Disabled(a.loading).Clicked() {
 						a.reloadAsync()
@@ -586,7 +599,7 @@ func (a *workspace) formView(c *ui.Context, page string) {
 			}
 		}
 		if ui.Button(c, "取消").Clicked() {
-			if a.popup != nil {
+			if a.popupPage != "" {
 				a.closePopup()
 			} else {
 				a.page = ""

@@ -1,4 +1,5 @@
 #include "platform/macos/Transport.h"
+#include "platform/macos/Routes.h"
 #import <Foundation/Foundation.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #include <arpa/inet.h>
@@ -119,9 +120,12 @@ static void serve(int client) {
       timeval deadline{10, 0};
       setsockopt(control.get(), SOL_SOCKET, SO_RCVTIMEO, &deadline,
                  sizeof(deadline));
-      Plan plan;
-      transfer(control.get(), &plan, sizeof(plan), false);
-      check(valid(plan), "invalid_network_plan");
+      Plan request;
+      transfer(control.get(), &request, sizeof(request), false);
+      const auto effective = macTunnelPlan(request);
+      if (!effective)
+        throw PlatformError("unsupported_network_plan", ENOTSUP);
+      const auto &plan = *effective;
       lock.reset(open("/private/var/run/geekoctunnel.lock",
                       O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600));
       check(lock.get() >= 0 && flock(lock.get(), LOCK_EX) == 0,
