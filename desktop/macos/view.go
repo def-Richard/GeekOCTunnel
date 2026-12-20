@@ -37,9 +37,9 @@ var palette = func() *ui.Theme {
 
 func muted(c *ui.Context, s string) { ui.Text(c, s).FontSize(13).TextColor(palette.TextMuted) }
 func card(c *ui.Context, children func()) {
-	ui.Column(c).FillWidth().Background(surface).Border(1, palette.Border).Radius(12).Padding(18, 22).Gap(10).Children(children)
+	ui.Column(c).FillWidth().Background(surface).Border(1, palette.Border).Radius(12).Padding(14, 18).Gap(8).Children(children)
 }
-func heading(c *ui.Context, s string) { ui.Text(c, s).FontSize(19).Bold() }
+func heading(c *ui.Context, s string) { ui.Text(c, s).FontSize(18).Bold() }
 func stateTone(state string) (ui.Color, ui.Color) {
 	switch state {
 	case "connected":
@@ -54,9 +54,9 @@ func stateTone(state string) (ui.Color, ui.Color) {
 }
 func stateBadge(c *ui.Context, state string) {
 	foreground, background := stateTone(state)
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Background(background).Radius(99).Padding(5, 10).Children(func() {
+	ui.Row(c).Gap(5).AlignItems(ui.Center).Background(background).Radius(99).Padding(4, 9).Children(func() {
 		ui.Text(c, "●").FontSize(11).TextColor(foreground)
-		ui.Text(c, explain(state)).FontSize(13).Bold().TextColor(foreground)
+		ui.Text(c, explain(state)).FontSize(12).Bold().TextColor(foreground)
 	})
 }
 func (a *workspace) edit(add bool) {
@@ -86,11 +86,11 @@ func (a *workspace) view(c *ui.Context) {
 	s := a.session(a.selected)
 	p := a.current()
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(232).Shrink(0).Padding(18).Gap(12).Background(sidebar).Children(func() {
+		ui.Column(c).Width(220).Shrink(0).Padding(16).Gap(10).Background(sidebar).Children(func() {
 			ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
-				ui.Image(c, brandImage).Size(32, 32)
+				ui.Image(c, brandImage).Size(30, 30)
 				ui.Column(c).Gap(1).Children(func() {
-					ui.Text(c, "GeekOCTunnel").Bold().FontSize(18)
+					ui.Text(c, "GeekOCTunnel").Bold().FontSize(17)
 					ui.Text(c, versionLabel).FontSize(12).TextColor(palette.TextMuted)
 				})
 			})
@@ -111,7 +111,7 @@ func (a *workspace) view(c *ui.Context) {
 						if session := a.sessions[item.ID]; session != nil && session.id != "" {
 							label += "  · " + explain(session.state)
 						}
-						el := ui.Button(c.Key(item.ID), item.Name).FillWidth().Label(label).Padding(9, 12).Radius(8)
+						el := ui.Button(c.Key(item.ID), item.Name).FillWidth().Label(label).Padding(8, 10).Radius(8)
 						if item.ID == a.selected {
 							el.Background(tint).TextColor(palette.Accent)
 						}
@@ -138,24 +138,23 @@ func (a *workspace) view(c *ui.Context) {
 
 		})
 		ui.Scroll(c).Grow(1).MinWidth(0).Background(paper).Children(func() {
-			ui.Column(c).FillWidth().Padding(24, 28).Gap(14).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Background(tint).Border(1, ui.Hex("#d7e3ff")).Radius(12).Padding(16, 20).Children(func() {
+			ui.Column(c).FillWidth().Padding(18, 22).Gap(10).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Background(tint).Border(1, ui.Hex("#d7e3ff")).Radius(12).Padding(12, 16).Children(func() {
 					ui.Column(c).Grow(1).Gap(3).Children(func() {
 						heading(c, "连接中心")
-						muted(c, "管理多个 VPN 服务器，连接状态会在这里持续更新。")
+						muted(c, "多服务器连接状态")
 					})
-					ui.Column(c).AlignItems(ui.End).Gap(2).Children(func() {
-						ui.Textf(c, "%d 台在线", connected).FontSize(18).Bold().TextColor(palette.Accent)
-						muted(c, fmt.Sprintf("%d 台正在运行", active))
-					})
-				})
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Textf(c, "已连接 %d 台", connected).Grow(1).TextColor(palette.TextMuted)
-					if ui.Button(c, "断开全部").Disabled(active == 0).Clicked() {
-						for _, s := range a.sessions {
-							a.stop(s)
+					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.Column(c).AlignItems(ui.End).Gap(1).Children(func() {
+							ui.Textf(c, "%d 台在线", connected).FontSize(17).Bold().TextColor(palette.Accent)
+							muted(c, fmt.Sprintf("%d 台运行中", active))
+						})
+						if ui.Button(c, "断开全部").Padding(6, 10).Radius(8).Disabled(active == 0).Clicked() {
+							for _, s := range a.sessions {
+								a.stop(s)
+							}
 						}
-					}
+					})
 				})
 				if a.notice != "" {
 					ui.Text(c, a.notice).TextColor(palette.Danger)
@@ -178,13 +177,7 @@ func (a *workspace) view(c *ui.Context) {
 					return
 				}
 				card(c, func() {
-					ui.Row(c).Children(func() {
-						stateBadge(c, s.state)
-						ui.Text(c, "").Grow(1)
-
-					})
-					ui.Divider(c)
-					ui.Row(c).Gap(18).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
 						ui.Column(c).Grow(1).Gap(6).Children(func() {
 							if p == nil {
 								heading(c, "添加第一个服务器")
@@ -193,40 +186,18 @@ func (a *workspace) view(c *ui.Context) {
 								}
 								return
 							}
+							stateBadge(c, s.state)
 							heading(c, p.Name)
 							muted(c, p.Server)
-							ui.Row(c).Gap(6).Children(func() {
-								label := "连接"
-								if s.id != "" {
-									label = "断开连接"
-									if s.stopping {
-										label = "正在断开"
-									}
-								} else if s.state == "failed" {
-									label = "重试连接"
-								}
-								if ui.PrimaryButton(c, label).Disabled(s.stopping).Clicked() {
-									if s.id != "" {
-										a.stop(s)
-									} else {
-										a.connect(false)
-									}
-								}
-								if ui.Button(c, "换账号连接").Disabled(s.id != "").Clicked() {
-									a.connect(true)
-								}
-								if ui.Button(c, "编辑").Disabled(s.id != "").Clicked() {
-									a.edit(false)
-								}
-							})
 						})
+						connectAction(c, a, s)
 					})
 					ui.Divider(c)
 					elapsed := s.elapsed
 					if !s.started.IsZero() {
 						elapsed = time.Since(s.started)
 					}
-					ui.Row(c).Gap(12).Children(func() {
+					ui.Row(c).Gap(18).Children(func() {
 						metric(c, "连接时长", elapsed.Truncate(time.Second).String())
 						metric(c, "已接收", formatBytes(s.received))
 						metric(c, "已发送", formatBytes(s.sent))
@@ -264,23 +235,30 @@ func (a *workspace) view(c *ui.Context) {
 						if s.state != "connected" {
 							muted(c, "上次连接快照")
 						}
-						ui.Row(c).Gap(12).AlignItems(ui.Stretch).Children(func() {
+						ui.Row(c).Gap(10).AlignItems(ui.Stretch).Children(func() {
 							infoGroup(c, "隧道", [][2]string{
 								{"登录用户名", s.net.Username}, {"隧道 IPv4", s.net.Address},
 								{"VPN 网关 IP", s.net.Gateway}, {"传输方式", s.net.Transport},
 								{"网卡名称", s.net.AdapterName}, {"MTU", fmt.Sprint(s.net.MTU)},
 							})
-							ui.Column(c).Grow(1).Gap(8).Background(surface).Border(1, palette.Border).Radius(10).Padding(14, 16).Children(func() {
-								heading(c, "路由与 DNS")
+							ui.Column(c).Grow(1).Gap(5).Background(surface).Border(1, palette.Border).Radius(10).Padding(11, 13).Children(func() {
+								ui.Text(c, "路由与 DNS").FontSize(15).Bold()
 								detail(c, "下发 DNS", strings.Join(s.net.DNS, ", "))
-								for _, r := range s.net.Routes {
+								detail(c, "路由统计", fmt.Sprintf("%d 条隧道 / %d 条绕行", len(s.net.Routes), len(s.net.Excludes)))
+								for i, r := range s.net.Routes {
+									if i >= 3 {
+										break
+									}
 									detail(c, "隧道路由", r.Destination)
 								}
-								for _, r := range s.net.Excludes {
+								for i, r := range s.net.Excludes {
+									if i >= 3 {
+										break
+									}
 									detail(c, "绕行路由", r.Destination)
 								}
-								if len(s.net.Excludes) > 0 {
-									muted(c, fmt.Sprintf("%d 条绕行路由保持在当前 VPN 外", len(s.net.Excludes)))
+								if len(s.net.Routes) > 3 || len(s.net.Excludes) > 3 {
+									muted(c, fmt.Sprintf("其余 %d 条路由已收起，避免信息面板过高", max(0, len(s.net.Routes)-3)+max(0, len(s.net.Excludes)-3)))
 								}
 							})
 						})
@@ -318,12 +296,44 @@ func (a *workspace) view(c *ui.Context) {
 		})
 	})
 }
+func connectAction(c *ui.Context, a *workspace, s *sessionView) {
+	if a.current() == nil {
+		return
+	}
+	label := "连接"
+	if s.id != "" {
+		label = "断开连接"
+		if s.stopping {
+			label = "正在断开"
+		}
+	} else if s.state == "failed" {
+		label = "重试连接"
+	}
+	action := ui.PrimaryButton(c, label).Size(84, 84).Radius(42).Padding(0).TextAlign(ui.Center).Disabled(s.stopping)
+	if action.Clicked() {
+		if s.id != "" {
+			a.stop(s)
+		} else {
+			a.connect(false)
+		}
+	}
+	ui.Column(c).AlignItems(ui.Center).Gap(5).Children(func() {
+		ui.Row(c).Gap(4).Children(func() {
+			if ui.Button(c, "换账号").Padding(4, 7).Radius(7).Disabled(s.id != "").Clicked() {
+				a.connect(true)
+			}
+			if ui.Button(c, "编辑").Padding(4, 7).Radius(7).Disabled(s.id != "").Clicked() {
+				a.edit(false)
+			}
+		})
+	})
+}
 func metric(c *ui.Context, label, value string) {
 	ui.Column(c).Grow(1).Gap(4).Children(func() { muted(c, label); ui.Text(c, value).Bold() })
 }
 func infoGroup(c *ui.Context, title string, rows [][2]string) {
-	ui.Column(c).Grow(1).Gap(8).Background(surface).Border(1, palette.Border).Radius(10).Padding(14, 16).Children(func() {
-		heading(c, title)
+	ui.Column(c).Grow(1).Gap(5).Background(surface).Border(1, palette.Border).Radius(10).Padding(11, 13).Children(func() {
+		ui.Text(c, title).FontSize(15).Bold()
 		for _, row := range rows {
 			detail(c, row[0], row[1])
 		}
@@ -333,7 +343,10 @@ func detail(c *ui.Context, k, v string) {
 	if v == "" {
 		v = "—"
 	}
-	ui.Row(c).Gap(12).Children(func() { ui.Text(c, k).Width(96).TextColor(palette.TextMuted); ui.Text(c, v).Grow(1) })
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, k).Width(82).FontSize(12).TextColor(palette.TextMuted)
+		ui.Text(c, v).Grow(1).FontSize(13)
+	})
 }
 func formatBytes(n uint64) string {
 	v := float64(n)
