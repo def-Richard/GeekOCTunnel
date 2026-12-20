@@ -151,4 +151,7 @@ func (a *workspace) receiveOnMain(m envelope) {
 	} else {
 		a.receive(m)
 	}
+	if a.popup != nil && !a.popup.IsDestroyed() {
+		a.popup.Update(func() {})
+	}
 }

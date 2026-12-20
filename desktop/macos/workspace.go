@@ -108,8 +108,10 @@ type sessionView struct {
 type workspace struct {
 	backend                          *Desktop
 	window                           *mygo.Window
+	popup                            *mygo.Window
 	profiles                         []profile
 	selected, revision, page, notice string
+	popupPage                        string
 	form                             profile
 	editing                          bool
 	sessions                         map[string]*sessionView
@@ -296,13 +298,21 @@ func (a *workspace) saveProfile() {
 	}
 	if a.report(a.request("replace", document{1, next})) {
 		a.selected = a.form.ID
-		a.page = ""
+		if a.popup != nil {
+			a.closePopup()
+		} else {
+			a.page = ""
+		}
 	}
 }
 func (a *workspace) remove() {
 	next := slices.DeleteFunc(append([]profile{}, a.profiles...), func(p profile) bool { return p.ID == a.selected })
 	if a.report(a.request("replace", document{1, next})) {
-		a.page = ""
+		if a.popup != nil {
+			a.closePopup()
+		} else {
+			a.page = ""
+		}
 	}
 }
 func (a *workspace) importFile() {
@@ -419,6 +429,7 @@ func (a *workspace) forceQuit() {
 		a.tray.Destroy()
 		a.tray = nil
 	}
+	a.closePopup()
 	mygo.App.Quit()
 }
 func (a *workspace) armStats() {
@@ -497,7 +508,11 @@ func (a *workspace) receive(m envelope) {
 	case "authentication", "certificate":
 		if !s.stopping {
 			s.challenge = &e
-			a.show()
+			if a.popup == nil || a.popup.IsDestroyed() {
+				a.show()
+			} else {
+				a.popup.Focus()
+			}
 			for i := range e.Fields {
 				if len(e.Fields[i].Choices) > 0 {
 					e.Fields[i].Input = e.Fields[i].choiceLabels()[0]

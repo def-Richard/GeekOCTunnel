@@ -202,6 +202,7 @@ func TestNativeSettingsAndEditor(t *testing.T) {
 		t.Fatal("save failed")
 	}
 	a.edit(true)
+	a.page = "edit"
 	v.Frame()
 	if !v.HasText("服务器地址") {
 		t.Fatal(v.Texts())
@@ -260,7 +261,7 @@ func TestConnectionInfoShowsServerAddressBeforeConnect(t *testing.T) {
 	}
 }
 
-func TestRightClickServerOpensActions(t *testing.T) {
+func TestRightClickServerOpensContextMenu(t *testing.T) {
 	a := newWorkspace(&Desktop{})
 	a.profiles = []profile{{ID: "demo", Name: "测试服务器", Server: "vpn.example.test"}}
 	a.selected = "demo"
@@ -269,9 +270,10 @@ func TestRightClickServerOpensActions(t *testing.T) {
 	if err := v.RightClick("测试服务器"); err != nil {
 		t.Fatal(err)
 	}
-	if a.page != "server-actions" || !v.HasText("服务器操作") || !v.HasText("编辑服务器") || !v.HasText("换账号连接") || !v.HasText("删除服务器") {
+	if got := strings.Join(v.Menu(), "|"); got != "编辑服务器|换账号连接|-|删除服务器" {
 		t.Fatal(v.Texts())
 	}
+	v.CloseMenu()
 }
 
 func TestQuitRequestWithoutSessions(t *testing.T) {

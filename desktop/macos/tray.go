@@ -131,6 +131,7 @@ func (a *workspace) refreshTray() {
 }
 
 func (a *workspace) hide() {
+	a.closePopup()
 	w := a.window
 	if w == nil {
 		return

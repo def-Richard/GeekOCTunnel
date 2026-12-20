@@ -6,8 +6,12 @@ fn launch() -> io::Result<()> {
     let base = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("Missing LOCALAPPDATA"))?);
     let runtime = runtime::extract(&base.join("GeekOCTunnel"), &base.join("io.github.def-richard.geekoctunnel.desktop-preview"))?;
     runtime::cleanup_previous(&env::current_exe()?);
-    Command::new(runtime.join("GeekOCTunnel-UI.exe")).spawn()?;
-    Ok(())
+    let status = Command::new(runtime.join("GeekOCTunnel-UI.exe")).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("GeekOCTunnel UI exited with {status}")))
+    }
 }
 fn main() { if let Err(err)=launch(){
     #[link(name="user32")] extern "system" {fn MessageBoxW(hwnd:usize,text:*const u16,title:*const u16,kind:u32)->i32;}

@@ -67,7 +67,139 @@ func (a *workspace) edit(add bool) {
 	} else if p := a.current(); p != nil {
 		a.form = *p
 	}
-	a.page = "edit"
+}
+func (a *workspace) openEditor(add bool, profileID string) {
+	if profileID != "" {
+		a.selected = profileID
+	}
+	a.edit(add)
+	a.openPopup("edit")
+}
+func (a *workspace) openAccount(profileID string) {
+	if profileID == "" {
+		return
+	}
+	a.selected = profileID
+	if a.session(profileID).id != "" {
+		return
+	}
+	a.notice = ""
+	a.openPopup("account")
+}
+func (a *workspace) openDelete(profileID string) {
+	if profileID == "" {
+		return
+	}
+	a.selected = profileID
+	if a.session(profileID).id != "" {
+		return
+	}
+	a.notice = ""
+	a.openPopup("delete")
+}
+func (a *workspace) openPopup(page string) {
+	a.popupPage = page
+	if a.window == nil {
+		a.page = page
+		return
+	}
+	if a.popup != nil && !a.popup.IsDestroyed() {
+		a.popup.Update(func() {})
+		a.popup.Focus()
+		return
+	}
+	title := "GeekOCTunnel"
+	switch page {
+	case "edit":
+		if a.editing {
+			title = "编辑服务器"
+		} else {
+			title = "添加服务器"
+		}
+	case "account":
+		title = "换账号连接"
+	case "delete":
+		title = "删除服务器"
+	}
+	popup := mygo.NewWindow(mygo.WindowOptions{
+		Title: title, Parent: a.window, Modal: true,
+		Width: 500, Height: 500, MinWidth: 420, MinHeight: 300,
+		Content: ui.View(a.popupView),
+	})
+	a.popup = popup
+	popup.OnClose(func(*mygo.CloseEvent) {
+		if a.popup == popup {
+			a.popup = nil
+			a.popupPage = ""
+		}
+	})
+}
+func (a *workspace) closePopup() {
+	popup := a.popup
+	a.popup = nil
+	a.popupPage = ""
+	a.page = ""
+	if popup != nil && !popup.IsDestroyed() {
+		popup.Close()
+	}
+}
+func (a *workspace) popupView(c *ui.Context) {
+	c.SetTheme(palette)
+	s := a.session(a.selected)
+	ui.Scroll(c).Fill().Background(paper).Children(func() {
+		ui.Column(c).FillWidth().Padding(18, 20).Gap(10).Children(func() {
+			if a.popupPage == "account" && s.challenge != nil {
+				a.challengeForm(c, s)
+				return
+			}
+			switch a.popupPage {
+			case "edit", "delete":
+				a.formView(c, a.popupPage)
+			case "account":
+				a.accountPopup(c, s)
+			}
+		})
+	})
+}
+func (a *workspace) accountPopup(c *ui.Context, s *sessionView) {
+	card(c.Key("account-popup"), func() {
+		heading(c, "换账号连接")
+		if p := a.current(); p != nil {
+			muted(c, p.Name+"  ·  "+p.Server)
+		}
+		if s.id != "" {
+			stateBadge(c, s.state)
+			if s.problem != "" {
+				ui.Text(c, s.problem).TextColor(palette.Danger)
+			}
+			if s.state == "connected" {
+				muted(c, "新账号已完成连接")
+				if ui.PrimaryButton(c, "完成").Clicked() {
+					a.closePopup()
+				}
+			} else {
+				muted(c, "正在建立连接，随后会显示认证窗口。")
+				if ui.Button(c, "取消连接").Clicked() {
+					a.stop(s)
+					a.closePopup()
+				}
+			}
+		} else {
+			if s.problem != "" {
+				ui.Text(c, s.problem).TextColor(palette.Danger)
+			}
+			label := "开始换账号连接"
+			if s.state == "failed" {
+				label = "重试换账号连接"
+			}
+			if ui.PrimaryButton(c, label).Clicked() {
+				a.connect(true)
+			}
+			if ui.Button(c, "取消").Clicked() {
+				a.closePopup()
+			}
+		}
+	})
 }
 func (a *workspace) activeCount() (active, connected int) {
 	for _, s := range a.sessions {
@@ -98,7 +230,7 @@ func (a *workspace) view(c *ui.Context) {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Textf(c, "服务器  %d", len(a.profiles)).Grow(1).TextColor(palette.TextMuted)
 				if ui.Button(c, "添加").Label("添加服务器").Disabled(a.revision == "").Clicked() {
-					a.edit(true)
+					a.openEditor(true, "")
 				}
 			})
 			ui.Scroll(c).Grow(1).Children(func() {
@@ -115,15 +247,23 @@ func (a *workspace) view(c *ui.Context) {
 						if item.ID == a.selected {
 							el.Background(tint).TextColor(palette.Accent)
 						}
+						profileID := item.ID
+						el = el.ContextMenu(func(m *ui.Menu) {
+							canModify := a.session(profileID).id != ""
+							if m.Item("编辑服务器").Chosen() {
+								a.openEditor(false, profileID)
+							}
+							if m.Item("换账号连接").Disabled(canModify).Chosen() {
+								a.openAccount(profileID)
+							}
+							m.Separator()
+							if m.Item("删除服务器").Disabled(canModify).Chosen() {
+								a.openDelete(profileID)
+							}
+						})
 						if el.Clicked() {
 							a.selected = item.ID
 							a.page = ""
-							a.notice = ""
-							a.armStats()
-						}
-						if el.RightClicked() {
-							a.selected = item.ID
-							a.page = "server-actions"
 							a.notice = ""
 							a.armStats()
 						}
@@ -174,12 +314,12 @@ func (a *workspace) view(c *ui.Context) {
 				if a.prefs.IgnoreCertificateErrors {
 					ui.Text(c, "已关闭服务器证书校验").TextColor(palette.Warning)
 				}
-				if s.challenge != nil {
+				if s.challenge != nil && a.popup == nil {
 					a.challengeForm(c, s)
 					return
 				}
 				if a.page != "" {
-					a.formView(c)
+					a.formView(c, a.page)
 					return
 				}
 				card(c, func() {
@@ -188,7 +328,7 @@ func (a *workspace) view(c *ui.Context) {
 							if p == nil {
 								heading(c, "添加第一个服务器")
 								if ui.PrimaryButton(c, "添加服务器").Disabled(a.revision == "").Clicked() {
-									a.edit(true)
+									a.openEditor(true, "")
 								}
 								return
 							}
@@ -319,16 +459,6 @@ func connectAction(c *ui.Context, a *workspace, s *sessionView) {
 			a.connect(false)
 		}
 	}
-	ui.Column(c).AlignItems(ui.Center).Gap(5).Children(func() {
-		ui.Row(c).Gap(4).Children(func() {
-			if ui.Button(c, "换账号").Padding(4, 7).Radius(7).Disabled(s.id != "").Clicked() {
-				a.connect(true)
-			}
-			if ui.Button(c, "编辑").Padding(4, 7).Radius(7).Disabled(s.id != "").Clicked() {
-				a.edit(false)
-			}
-		})
-	})
 }
 func metric(c *ui.Context, label, value string) {
 	ui.Column(c).Grow(1).Gap(4).Children(func() { muted(c, label); ui.Text(c, value).Bold() })
@@ -363,9 +493,9 @@ func formatBytes(n uint64) string {
 	}
 	return fmt.Sprintf("%.1f %s", v, units[i])
 }
-func (a *workspace) formView(c *ui.Context) {
-	card(c.Key(a.page), func() {
-		switch a.page {
+func (a *workspace) formView(c *ui.Context, page string) {
+	card(c.Key(page), func() {
+		switch page {
 		case "edit":
 			title := "添加服务器"
 			if a.editing {
@@ -397,21 +527,6 @@ func (a *workspace) formView(c *ui.Context) {
 			ui.Checkbox(c, &a.form.UDP, "启用 UDP / DTLS")
 			if ui.PrimaryButton(c, "保存").Clicked() {
 				a.saveProfile()
-			}
-		case "server-actions":
-			heading(c, "服务器操作")
-			if p := a.current(); p != nil {
-				muted(c, p.Name+"  ·  "+p.Server)
-				if ui.Button(c, "编辑服务器").FillWidth().Clicked() {
-					a.edit(false)
-				}
-				if ui.Button(c, "换账号连接").FillWidth().Disabled(a.session(a.selected).id != "").Clicked() {
-					a.page = ""
-					a.connect(true)
-				}
-				if ui.Button(c, "删除服务器").FillWidth().Disabled(a.session(a.selected).id != "").Clicked() {
-					a.page = "delete"
-				}
 			}
 		case "settings":
 			heading(c, "连接设置")
@@ -471,7 +586,11 @@ func (a *workspace) formView(c *ui.Context) {
 			}
 		}
 		if ui.Button(c, "取消").Clicked() {
-			a.page = ""
+			if a.popup != nil {
+				a.closePopup()
+			} else {
+				a.page = ""
+			}
 			a.notice = ""
 		}
 	})
