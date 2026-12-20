@@ -249,6 +249,17 @@ func TestConnectionInfoShowsTwoColumnsAndExcludes(t *testing.T) {
 	}
 }
 
+func TestConnectionInfoShowsServerAddressBeforeConnect(t *testing.T) {
+	a := newWorkspace(&Desktop{})
+	a.profiles = []profile{{ID: "demo", Name: "测试服务器", Server: "vpn.example.test"}}
+	a.selected = "demo"
+	a.revision = "1"
+	v := ui.NewTester(a.view, 1000, 700)
+	if !v.HasText("服务器地址") || !v.HasText("vpn.example.test") {
+		t.Fatal(v.Texts())
+	}
+}
+
 func TestRightClickServerOpensActions(t *testing.T) {
 	a := newWorkspace(&Desktop{})
 	a.profiles = []profile{{ID: "demo", Name: "测试服务器", Server: "vpn.example.test"}}

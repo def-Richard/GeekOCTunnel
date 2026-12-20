@@ -230,7 +230,12 @@ func (a *workspace) view(c *ui.Context) {
 							heading(c, "连接信息")
 							muted(c, "IPv4 分流")
 						})
+						serverAddress := ""
+						if p != nil {
+							serverAddress = p.Server
+						}
 						if s.net.Address == "" {
+							detail(c, "服务器地址", serverAddress)
 							if s.net.AdapterName != "" {
 								detail(c, "上次网卡", s.net.AdapterName)
 							} else {
@@ -242,10 +247,6 @@ func (a *workspace) view(c *ui.Context) {
 							muted(c, "上次连接快照")
 						}
 						ui.Row(c).Gap(10).AlignItems(ui.Stretch).Children(func() {
-							serverAddress := ""
-							if p != nil {
-								serverAddress = p.Server
-							}
 							infoGroup(c, "隧道", [][2]string{
 								{"服务器地址", serverAddress},
 								{"登录用户名", s.net.Username}, {"隧道 IPv4", s.net.Address},
