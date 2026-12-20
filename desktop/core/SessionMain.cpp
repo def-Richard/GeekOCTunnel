@@ -82,7 +82,7 @@ struct Session {
     CommandSocket command = InvalidCommand;
     QJsonObject response;
     QString challenge, id, credentialTarget;
-    QString loginUsername;
+    QString loginUsername, loginGroup;
     QJsonObject pendingCredentials;
     QJsonObject cachedCredentials;
     QJsonObject groupTransitionValues, pendingChoices;
@@ -170,7 +170,7 @@ struct Session {
         try {
             if (s.stopping) return OC_FORM_RESULT_CANCELLED;
             const bool rejected = authenticationRejected(form->error, form->message);
-            if (rejected) { s.loginUsername.clear(); s.cachedCredentials = {}; s.pendingCredentials = {}; s.groupTransitionValues = {}; s.pendingChoices = {}; s.failureCode = "authentication_rejected"; }
+            if (rejected) { s.loginUsername.clear(); s.loginGroup.clear(); s.cachedCredentials = {}; s.pendingCredentials = {}; s.groupTransitionValues = {}; s.pendingChoices = {}; s.failureCode = "authentication_rejected"; }
             QJsonArray fields; int count = 0;
             for (auto *opt = form->opts; opt; opt = opt->next) {
                 if ((opt->flags & OC_FORM_OPT_IGNORE) || opt->type == OC_FORM_OPT_HIDDEN) continue;
@@ -228,7 +228,11 @@ struct Session {
                     auto *select = reinterpret_cast<oc_form_opt_select *>(opt); bool found = false;
                     for (int i = 0; i < select->nr_choices; ++i) if (value == select->choices[i]->name) {
                         found = true;
-                        if (select == form->authgroup_opt && i != form->authgroup_selection) { form->authgroup_selection = i; groupChanged = true; }
+                        if (select == form->authgroup_opt) {
+                            const auto groupLabel = safeLabel(select->choices[i]->label);
+                            s.loginGroup = groupLabel.isEmpty() ? safeLabel(select->choices[i]->name) : groupLabel;
+                            if (i != form->authgroup_selection) { form->authgroup_selection = i; groupChanged = true; }
+                        }
                     }
                     require(found, "invalid_authentication_reply");
                     s.pendingChoices.insert(name, values.value(name));
@@ -333,7 +337,7 @@ struct Session {
         std::thread reader([&] { input(); });
         bool clean = true; unsigned retries = 0; std::string outcome;
         while (!stopping) {
-            loginUsername.clear(); failureCode.clear(); outcome.clear(); int platformError = 0;
+            loginUsername.clear(); loginGroup.clear(); failureCode.clear(); outcome.clear(); int platformError = 0;
             try {
                 emit({{"event", "state"}, {"state", "preparing"}, {"profileName", profile.name}}); createVpn(profile, ca);
                 if (debugMode) log("debug_ipv4_requested");
@@ -394,6 +398,7 @@ struct Session {
 #endif
 #endif
                 details.insert("username",loginUsername);
+                details.insert("authGroup",loginGroup);
                 details.insert("certificateVerification",ignoreCertificateErrors ? "disabled" : "strict");
                 emit({{"event", "network"}, {"details", details}});
                 reportTransport(false);

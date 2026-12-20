@@ -45,12 +45,12 @@ type preferences struct {
 	CloseBehavior           string
 }
 type network struct {
-	Address, Gateway, Transport, AdapterName, Username, CertificateVerification string
-	NetworkCategory                                                             string
-	MTU                                                                         int
-	DNS                                                                         []string
-	Routes                                                                      []struct{ Destination, Source string }
-	Excludes                                                                    []struct{ Destination, Source string }
+	Address, Gateway, Transport, AdapterName, Username, AuthGroup, CertificateVerification string
+	NetworkCategory                                                                        string
+	MTU                                                                                    int
+	DNS                                                                                    []string
+	Routes                                                                                 []struct{ Destination, Source string }
+	Excludes                                                                               []struct{ Destination, Source string }
 }
 type field struct {
 	Name, Label, Type string

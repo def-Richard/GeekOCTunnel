@@ -121,6 +121,12 @@ func (a *workspace) view(c *ui.Context) {
 							a.notice = ""
 							a.armStats()
 						}
+						if el.RightClicked() {
+							a.selected = item.ID
+							a.page = "server-actions"
+							a.notice = ""
+							a.armStats()
+						}
 					}
 				})
 			})
@@ -207,7 +213,7 @@ func (a *workspace) view(c *ui.Context) {
 					}
 				})
 				ui.Row(c).Gap(8).Children(func() {
-					for _, tab := range []string{"连接信息", "连接日志", "服务器详情"} {
+					for _, tab := range []string{"连接信息", "连接日志"} {
 						button := ui.Button(c, tab)
 						if a.section == tab || a.section == "" && tab == "连接信息" {
 							button.Background(tint).TextColor(palette.Accent)
@@ -236,10 +242,15 @@ func (a *workspace) view(c *ui.Context) {
 							muted(c, "上次连接快照")
 						}
 						ui.Row(c).Gap(10).AlignItems(ui.Stretch).Children(func() {
+							serverAddress := ""
+							if p != nil {
+								serverAddress = p.Server
+							}
 							infoGroup(c, "隧道", [][2]string{
+								{"服务器地址", serverAddress},
 								{"登录用户名", s.net.Username}, {"隧道 IPv4", s.net.Address},
 								{"VPN 网关 IP", s.net.Gateway}, {"传输方式", s.net.Transport},
-								{"网卡名称", s.net.AdapterName}, {"MTU", fmt.Sprint(s.net.MTU)},
+								{"认证 Group", s.net.AuthGroup}, {"网卡名称", s.net.AdapterName}, {"MTU", fmt.Sprint(s.net.MTU)},
 							})
 							ui.Column(c).Grow(1).Gap(5).Children(func() {
 								ui.Text(c, "路由与 DNS").FontSize(15).Bold()
@@ -281,16 +292,6 @@ func (a *workspace) view(c *ui.Context) {
 							muted(c, s.logs[i])
 						}
 					})
-				case "服务器详情":
-					if p != nil {
-						card(c, func() {
-							heading(c, "服务器详情")
-							detail(c, "地址", p.Server)
-							if ui.Button(c, "删除服务器").Disabled(s.id != "").Clicked() {
-								a.page = "delete"
-							}
-						})
-					}
 				}
 			})
 		})
@@ -395,6 +396,21 @@ func (a *workspace) formView(c *ui.Context) {
 			ui.Checkbox(c, &a.form.UDP, "启用 UDP / DTLS")
 			if ui.PrimaryButton(c, "保存").Clicked() {
 				a.saveProfile()
+			}
+		case "server-actions":
+			heading(c, "服务器操作")
+			if p := a.current(); p != nil {
+				muted(c, p.Name+"  ·  "+p.Server)
+				if ui.Button(c, "编辑服务器").FillWidth().Clicked() {
+					a.edit(false)
+				}
+				if ui.Button(c, "换账号连接").FillWidth().Disabled(a.session(a.selected).id != "").Clicked() {
+					a.page = ""
+					a.connect(true)
+				}
+				if ui.Button(c, "删除服务器").FillWidth().Disabled(a.session(a.selected).id != "").Clicked() {
+					a.page = "delete"
+				}
 			}
 		case "settings":
 			heading(c, "连接设置")

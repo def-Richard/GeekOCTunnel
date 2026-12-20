@@ -216,7 +216,7 @@ func TestDetailNavigation(t *testing.T) {
 	if !v.HasText(versionLabel) {
 		t.Fatal("home version missing")
 	}
-	for _, tab := range []string{"连接日志", "服务器详情", "连接信息"} {
+	for _, tab := range []string{"连接日志", "连接信息"} {
 		if err := v.Click(tab); err != nil {
 			t.Fatal(err)
 		}
@@ -242,9 +242,23 @@ func TestConnectionInfoShowsTwoColumnsAndExcludes(t *testing.T) {
 	s := a.session("demo")
 	s.id = "session"
 	s.state = "connected"
-	s.net = network{Address: "192.0.2.10", Gateway: "192.0.2.1", Username: "tester", DNS: []string{"192.0.2.53"}, Routes: []struct{ Destination, Source string }{{"10.0.0.0/8", "server"}}, Excludes: []struct{ Destination, Source string }{{"10.20.0.0/16", "exclude"}}}
+	s.net = network{Address: "192.0.2.10", Gateway: "192.0.2.1", Username: "tester", AuthGroup: "engineering", DNS: []string{"192.0.2.53"}, Routes: []struct{ Destination, Source string }{{"10.0.0.0/8", "server"}}, Excludes: []struct{ Destination, Source string }{{"10.20.0.0/16", "exclude"}}}
 	v := ui.NewTester(a.view, 1000, 700)
-	if !v.HasText("隧道") || !v.HasText("路由与 DNS") || !v.HasText("绕行路由") || !v.HasText("10.20.0.0/16") {
+	if !v.HasText("隧道") || !v.HasText("路由与 DNS") || !v.HasText("认证 Group") || !v.HasText("engineering") || !v.HasText("绕行路由") || !v.HasText("10.20.0.0/16") {
+		t.Fatal(v.Texts())
+	}
+}
+
+func TestRightClickServerOpensActions(t *testing.T) {
+	a := newWorkspace(&Desktop{})
+	a.profiles = []profile{{ID: "demo", Name: "测试服务器", Server: "vpn.example.test"}}
+	a.selected = "demo"
+	a.revision = "1"
+	v := ui.NewTester(a.view, 1000, 700)
+	if err := v.RightClick("测试服务器"); err != nil {
+		t.Fatal(err)
+	}
+	if a.page != "server-actions" || !v.HasText("服务器操作") || !v.HasText("编辑服务器") || !v.HasText("换账号连接") || !v.HasText("删除服务器") {
 		t.Fatal(v.Texts())
 	}
 }
