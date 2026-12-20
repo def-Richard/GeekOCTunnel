@@ -250,7 +250,7 @@ func (a *workspace) view(c *ui.Context) {
 						profileID := item.ID
 						el = el.ContextMenu(func(m *ui.Menu) {
 							canModify := a.session(profileID).id != ""
-							if m.Item("编辑服务器").Chosen() {
+							if m.Item("编辑服务器").Disabled(canModify).Chosen() {
 								a.openEditor(false, profileID)
 							}
 							if m.Item("换账号连接").Disabled(canModify).Chosen() {
