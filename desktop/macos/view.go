@@ -55,7 +55,7 @@ func stateTone(state string) (ui.Color, ui.Color) {
 func stateBadge(c *ui.Context, state string) {
 	foreground, background := stateTone(state)
 	ui.Row(c).Gap(5).AlignItems(ui.Center).Background(background).Radius(99).Padding(4, 9).Children(func() {
-		ui.Text(c, "●").FontSize(11).TextColor(foreground)
+		ui.Row(c).Size(8, 8).Background(foreground).Radius(4)
 		ui.Text(c, explain(state)).FontSize(12).Bold().TextColor(foreground)
 	})
 }
@@ -97,7 +97,7 @@ func (a *workspace) view(c *ui.Context) {
 			ui.Divider(c)
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				ui.Textf(c, "服务器  %d", len(a.profiles)).Grow(1).TextColor(palette.TextMuted)
-				if ui.Button(c, "＋").Label("添加服务器").Disabled(a.revision == "").Clicked() {
+				if ui.Button(c, "添加").Label("添加服务器").Disabled(a.revision == "").Clicked() {
 					a.edit(true)
 				}
 			})
@@ -220,7 +220,7 @@ func (a *workspace) view(c *ui.Context) {
 				switch a.section {
 				case "", "连接信息":
 					card(c, func() {
-						ui.Row(c).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							heading(c, "连接信息")
 							muted(c, "IPv4 分流")
 						})
@@ -241,7 +241,7 @@ func (a *workspace) view(c *ui.Context) {
 								{"VPN 网关 IP", s.net.Gateway}, {"传输方式", s.net.Transport},
 								{"网卡名称", s.net.AdapterName}, {"MTU", fmt.Sprint(s.net.MTU)},
 							})
-							ui.Column(c).Grow(1).Gap(5).Background(surface).Border(1, palette.Border).Radius(10).Padding(11, 13).Children(func() {
+							ui.Column(c).Grow(1).Gap(5).Children(func() {
 								ui.Text(c, "路由与 DNS").FontSize(15).Bold()
 								detail(c, "下发 DNS", strings.Join(s.net.DNS, ", "))
 								detail(c, "路由统计", fmt.Sprintf("%d 条隧道 / %d 条绕行", len(s.net.Routes), len(s.net.Excludes)))
@@ -332,7 +332,7 @@ func metric(c *ui.Context, label, value string) {
 	ui.Column(c).Grow(1).Gap(4).Children(func() { muted(c, label); ui.Text(c, value).Bold() })
 }
 func infoGroup(c *ui.Context, title string, rows [][2]string) {
-	ui.Column(c).Grow(1).Gap(5).Background(surface).Border(1, palette.Border).Radius(10).Padding(11, 13).Children(func() {
+	ui.Column(c).Grow(1).Gap(5).Children(func() {
 		ui.Text(c, title).FontSize(15).Bold()
 		for _, row := range rows {
 			detail(c, row[0], row[1])
